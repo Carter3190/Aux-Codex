@@ -5,7 +5,7 @@ import { CustomerCheckoutFeedback, CustomerEmptyState, CustomerPaymentBadge } fr
 import styles from "@/components/dashboard/customer-dashboard.module.css";
 import type { CurrentProfile } from "@/lib/auth/profile";
 import type { BookingRequest } from "@/lib/marketplace/types";
-import { customerBookingGroups, customerBookingPath, customerPaymentDue, formatCustomerBookingDate, formatCustomerMoney } from "@/lib/marketplace/customer-dashboard";
+import { customerBookingGroups, customerBookingPath, customerPaymentAvailable, formatCustomerBookingDate, formatCustomerMoney } from "@/lib/marketplace/customer-dashboard";
 
 export function CustomerOverview({ profile, bookings, payment }: {
   profile: CurrentProfile;
@@ -15,7 +15,7 @@ export function CustomerOverview({ profile, bookings, payment }: {
   const firstName = profile.fullName.trim().split(/\s+/)[0];
   const groups = customerBookingGroups(bookings);
   const next = groups.upcoming[0];
-  const paymentsDue = bookings.filter(customerPaymentDue);
+  const paymentsDue = bookings.filter(customerPaymentAvailable);
   const reviewDue = bookings.find((booking) => booking.status === "completed" && !booking.review && (booking.payment?.status === "paid" || booking.payment?.status === "partially_refunded"));
   const processing = bookings.find((booking) => booking.payment?.status === "processing");
   const waiting = bookings.find((booking) => booking.status === "pending");
@@ -48,7 +48,7 @@ export function CustomerOverview({ profile, bookings, payment }: {
           <section aria-labelledby="next-visit-heading">
             <div className={styles.sectionHeading}>
               <h2 id="next-visit-heading">Coming up</h2>
-              <Link className={styles.textLink} href="/dashboard/customer/bookings?filter=upcoming">All bookings <CustomerIcon name="arrow" /></Link>
+              <Link className={styles.textLink} href="/dashboard/customer/bookings">All bookings <CustomerIcon name="arrow" /></Link>
             </div>
             {next ? (
               <article className={styles.hero}>
@@ -85,7 +85,7 @@ export function CustomerOverview({ profile, bookings, payment }: {
                 <div>
                   <h3>Visit previous bookings</h3>
                   <p>Review your booking details and follow up with your providers.</p>
-                  <Link className={styles.textLink} href="/dashboard/customer/bookings">View bookings<CustomerIcon name="arrow" /></Link>
+                  <Link className={styles.textLink} href="/dashboard/customer/bookings?filter=history">View history<CustomerIcon name="arrow" /></Link>
                 </div>
               </article>
               {reviewDue && (

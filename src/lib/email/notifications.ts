@@ -62,22 +62,27 @@ export async function notifyBookingCompletion(
     const admin = createAdminClient();
     const { data: booking, error: bookingError } = await admin
       .from("booking_requests")
-      .select("id, customer_id, customer_name, provider_name, service_name, requested_date, requested_start_time, agreed_price_cents, status")
+      .select("id, customer_id, provider_id, customer_name, provider_name, service_name, requested_date, requested_start_time, agreed_price_cents, status")
       .eq("id", input.bookingId)
       .single();
     if (bookingError) throw new Error("BookingUnavailable");
     if (!booking || booking.status !== "completed") return { status: "skipped" };
 
-    const [customerResult, paymentResult] = await Promise.all([
+    const [customerResult, paymentResult, checkoutResult] = await Promise.all([
       admin.from("profiles").select("id, email, full_name")
         .eq("id", booking.customer_id).single(),
       admin.from("booking_payments").select("status, amount_cents, refunded_amount_cents")
         .eq("booking_id", booking.id).maybeSingle(),
+      admin.from("provider_payment_accounts").select("details_submitted, payouts_enabled, transfers_active")
+        .eq("provider_id", booking.provider_id).maybeSingle(),
     ]);
     if (customerResult.error || paymentResult.error) throw new Error("CompletionDetailsUnavailable");
     const customer = customerResult.data;
     if (!customer?.email || customer.id !== booking.customer_id) return { status: "skipped" };
 
+    const checkout = checkoutResult.data;
+    const checkoutReady = Boolean(!checkoutResult.error && checkout?.details_submitted &&
+      checkout.payouts_enabled && checkout.transfers_active);
     return await sendBookingCompletionEmail({
       to: customer.email,
       bookingId: booking.id,
@@ -89,6 +94,7 @@ export async function notifyBookingCompletion(
       requestedStartTime: booking.requested_start_time,
       agreedPriceCents: booking.agreed_price_cents,
       paymentStatus: paymentResult.data?.status ?? null,
+      checkoutReady,
       paymentAmountCents: paymentResult.data?.amount_cents ?? null,
       refundedAmountCents: paymentResult.data?.refunded_amount_cents ?? null,
     });
@@ -223,8 +229,9 @@ export async function notifyProviderApplication(input: ProfileNotification) {
             target.role === "admin"
               ? "Review provider application"
               : "Open your provider dashboard",
-          actionPath:
-            target.role === "admin" ? "/dashboard/admin" : "/dashboard/provider",
+          actionPath: target.role === "admin"
+            ? `/dashboard/admin?provider=${encodeURIComponent(provider.id)}&filter=pending`
+            : "/dashboard/provider",
           idempotencyKey: `${input.eventKey}_${target.id}`,
         }),
       ),

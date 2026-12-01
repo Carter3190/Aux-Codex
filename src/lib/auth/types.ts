@@ -9,6 +9,7 @@ export type AuthFieldErrors = {
 export type AuthFormState = {
   message?: string;
   fieldErrors?: AuthFieldErrors;
+  confirmationEmail?: string;
 };
 
 export const initialAuthState: AuthFormState = {};
@@ -20,3 +21,11 @@ export type ConfirmationFormState = {
 };
 
 export const initialConfirmationState: ConfirmationFormState = {};
+
+export type PasswordResetFormState = {
+  message?: string;
+  fieldErrors?: { password?: string[]; confirmPassword?: string[] };
+  needsNewLink?: boolean;
+};
+
+export const initialPasswordResetState: PasswordResetFormState = {};

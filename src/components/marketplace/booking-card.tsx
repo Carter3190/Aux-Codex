@@ -16,7 +16,7 @@ import { CustomerIcon } from "@/components/dashboard/customer-icon";
 import type { ProviderEarnings } from "@/lib/payments/provider-earnings-types";
 import type { BookingRequest } from "@/lib/marketplace/types";
 import type { BookingDetailTab } from "@/lib/marketplace/booking-detail-navigation";
-import { customerCalendarDay, customerPaymentDue, customerPaymentLabel, formatCustomerMoney, formatCustomerBookingDate } from "@/lib/marketplace/customer-dashboard";
+import { customerBookingPath, customerPaymentAvailable, customerPaymentDue, customerPaymentLabel, formatCustomerMoney, formatCustomerBookingDate } from "@/lib/marketplace/customer-dashboard";
 import { providerPaymentLabel } from "@/lib/marketplace/provider-dashboard";
 import { formatPrice, labelFromSnakeCase } from "@/lib/providers/presentation";
 import { bookingConversationWritable } from "@/lib/marketplace/booking-messaging";
@@ -37,9 +37,20 @@ export function BookingCard({ booking, perspective, providerEarnings, completion
   const priceStage = ["accepted", "completed"].includes(booking.status) && paymentEditable;
   const canSetPrice = priceStage && booking.providerActions?.canSetPrice === true;
   const closed = booking.status === "cancelled" || booking.status === "declined";
-  const canComplete = booking.status === "accepted" && booking.agreedPriceCents !== null &&
-    booking.requestedDate <= customerCalendarDay() && (paymentEditable || paid);
+  const completionBlock = booking.agreedPriceCents === null
+    ? canSetPrice ? "Set the agreed price in Payment before marking this visit complete." : providerBookingActionMessage(booking.providerActions?.priceUnavailableReason ?? "unavailable")
+    : paymentEditable || paid ? null
+    : paymentStatus === "refunded" ? "This visit was fully refunded."
+    : "Wait for the earlier payment attempt to finish or expire before marking this visit complete.";
   const paymentDue = customerPaymentDue(booking);
+  const paymentAvailable = customerPaymentAvailable(booking);
+  const checkoutUnavailable = paymentDue && !paymentAvailable;
+  const providerCheckoutNotice = booking.checkoutReady === false
+    ? "Finish setting up Stripe so the customer can pay for this visit."
+    : "Payment setup could not be checked. Refresh this page or open payment setup.";
+  const customerCheckoutNotice = booking.checkoutReady === false
+    ? "Payment will be available once your provider finishes setting up payments."
+    : "Checkout is temporarily unavailable. Refresh this page or contact support if the problem continues.";
   const completedUnpaid = booking.status === "completed" && !terminalPayment;
   const canMessage = bookingConversationWritable(booking);
   const canCancel = ["pending", "accepted"].includes(booking.status) && paymentEditable;
@@ -81,12 +92,31 @@ export function BookingCard({ booking, perspective, providerEarnings, completion
       <div className={styles.person}><span className={styles.avatar} aria-hidden="true">{initials}</span><div><h3>{counterpart}</h3><p>Your {perspective === "customer" ? "provider" : "customer"}</p></div></div>
       {perspective === "provider" && booking.status === "accepted" && <ActionFeedback state={{ status: "success", message: "Request accepted." }} />}
       {perspective === "provider" && booking.status === "declined" ? <ActionFeedback tone="declined" state={{ status: "success", message: "Request declined." }} /> : <p className={styles.statusText}>{perspective === "provider" ? statusText : customerStatusText}</p>}
-      {completedUnpaid && <p>{paymentStatus === "processing" ? "Payment is processing. Stripe will confirm the payment status here." : booking.agreedPriceCents === null ? "The final price still needs to be confirmed." : perspective === "provider" ? "Customer payment is still outstanding. You can review its status in Payment." : "Open Payment to review the agreed price and pay for your visit."}</p>}
+      {completedUnpaid && <p>{paymentStatus === "processing" ? "Payment is processing. Stripe will confirm the payment status here." : booking.agreedPriceCents === null ? "The final price still needs to be confirmed." : checkoutUnavailable ? perspective === "provider" ? providerCheckoutNotice : customerCheckoutNotice : perspective === "provider" ? "Customer payment is still outstanding. You can review its status in Payment." : "Review the completed work and agreed price before paying."}</p>}
+      {perspective === "customer" && booking.status === "completed" && (
+        <div className={styles.bookingActions}>
+          {paymentAvailable && <Link href={customerBookingPath(booking.id, "payment")} className={styles.secondary}>Review &amp; pay<CustomerIcon name="arrow" /></Link>}
+          <Link href={customerBookingPath(booking.id, "help")} className={styles.secondary}>Report an issue<CustomerIcon name="arrow" /></Link>
+        </div>
+      )}
       <Link href={`/dashboard/messages/${booking.id}`} className={styles.secondary}><CustomerIcon name="messages" />{canMessage ? `Message ${perspective === "customer" ? "provider" : "customer"}` : "View conversation"}</Link>
-      {perspective === "provider" && booking.status === "pending" && <BookingResponseForm bookingId={booking.id} canAccept={booking.providerActions?.canAccept === true} acceptUnavailableMessage={providerBookingActionMessage(booking.providerActions?.acceptUnavailableReason ?? "unavailable")} />}
-      {perspective === "provider" && booking.status === "accepted" && !canComplete && <p className={styles.note}>{booking.agreedPriceCents === null ? canSetPrice ? "Set the agreed price in Payment before marking this visit complete." : providerBookingActionMessage(booking.providerActions?.priceUnavailableReason ?? "unavailable") : booking.requestedDate > customerCalendarDay() ? "Mark the service complete after the work is finished, on or after the scheduled visit date." : paymentStatus === "checkout_pending" || paymentStatus === "processing" ? "An earlier payment attempt must finish or expire before this visit can be marked complete." : "Contact support if this booking’s payment status needs review."}</p>}
+      {perspective === "provider" && booking.status === "pending" && <BookingResponseForm bookingId={booking.id} canAccept={booking.providerActions?.canAccept === true} needsPaymentSetup={booking.providerActions?.acceptUnavailableReason === "payments_required"} acceptUnavailableMessage={providerBookingActionMessage(booking.providerActions?.acceptUnavailableReason ?? "unavailable")} />}
     </section>
-    {perspective === "provider" && canComplete && <section className={`${styles.panel} ${styles.fullWidth}`} aria-label="Service progress"><h3>Service progress</h3><BookingCompletionForm bookingId={booking.id} providerId={booking.providerId} paymentReceived={paid} /></section>}
+    {perspective === "provider" && booking.status === "accepted" && (
+      <section className={`${styles.panel} ${styles.fullWidth}`} aria-label="Service progress">
+        <h3>Service progress</h3>
+        <BookingCompletionForm
+          bookingId={booking.id}
+          providerId={booking.providerId}
+          paymentReceived={paid}
+          checkoutReady={booking.checkoutReady}
+          scheduledStart={booking.scheduledStart ?? null}
+          scheduledLabel={`${formatCustomerBookingDate(booking)} Eastern time`}
+          startedAtRender={booking.scheduledStartReached === true}
+          blockedReason={completionBlock}
+        />
+      </section>
+    )}
     {booking.status === "completed" && <BookingCompletionGallery photos={completionPhotos} error={completionPhotosError} perspective={perspective} />}
   </div>;
 
@@ -95,10 +125,13 @@ export function BookingCard({ booking, perspective, providerEarnings, completion
     {closed ? <p>{booking.payment ? "This booking is closed. Any payment or refund already recorded remains available below." : "This booking is closed. No payment is due."}</p> :
       booking.agreedPriceCents === null ? <p>{perspective === "provider" ? canSetPrice ? "Save the full price agreed with your customer." : priceStage ? providerBookingActionMessage(booking.providerActions?.priceUnavailableReason ?? "unavailable") : "A booking price can be confirmed after the request is accepted." : "Waiting for the provider to confirm the final price."}</p> :
       booking.status === "accepted" && !terminalPayment ? <p>The agreed price is ready. Payment becomes due once the work is finished and the visit is marked complete.</p> :
-      completedUnpaid ? <p>{paymentStatus === "processing" ? "Stripe is confirming this payment. No additional payment is needed while it processes." : perspective === "provider" ? "The work is complete and payment is due from the customer." : "The work is complete. Review the agreed price before paying."}</p> : null}
+      completedUnpaid ? <p>{paymentStatus === "processing" ? "Stripe is confirming this payment. No additional payment is needed while it processes." : checkoutUnavailable ? perspective === "provider" ? providerCheckoutNotice : customerCheckoutNotice : perspective === "provider" ? "The work is complete and payment is due from the customer." : "The work is complete. Review the agreed price before paying."}</p> : null}
     {perspective === "provider" && <ProviderEarningsSummary booking={booking} earnings={providerEarnings} />}
     {perspective === "customer" && booking.payment && booking.payment.refundedAmountCents > 0 && <p>Refunded: {formatCustomerMoney(booking.payment.refundedAmountCents)} of {formatCustomerMoney(booking.payment.amountCents)}</p>}
-    {perspective === "customer" && paymentDue && <BookingCheckoutForm bookingId={booking.id} paymentStatus={paymentStatus ?? null} />}
+    {perspective === "customer" && paymentAvailable && <BookingCheckoutForm bookingId={booking.id} paymentStatus={paymentStatus ?? null} />}
+    {checkoutUnavailable && (perspective === "provider"
+      ? <Link href="/dashboard/provider/payments" className={styles.secondary}>Open payment setup<CustomerIcon name="arrow" /></Link>
+      : <Link href={customerBookingPath(booking.id, "help")} className={styles.secondary}>Get help with this visit<CustomerIcon name="arrow" /></Link>)}
     {perspective === "provider" && canSetPrice && <BookingPriceForm bookingId={booking.id} defaultAmountCents={booking.agreedPriceCents ?? booking.priceCents} hasAgreedPrice={booking.agreedPriceCents !== null} />}
     {perspective === "provider" && priceStage && !canSetPrice && booking.agreedPriceCents !== null && <p className={styles.note}>{providerBookingActionMessage(booking.providerActions?.priceUnavailableReason ?? "unavailable")}</p>}
     {perspective === "provider" && <p className={styles.note}>Auxillium’s platform commission is 5%. Stripe confirms its processing fee after payment. Available earnings are deposited according to your Stripe payout schedule.</p>}
@@ -121,11 +154,11 @@ export function BookingCard({ booking, perspective, providerEarnings, completion
   const review = <section className={styles.panel}>
     {booking.review ? <><h3>{perspective === "customer" ? "Your verified review" : "Verified customer review"}</h3><p className={styles.reviewRating} aria-label={`${booking.review.rating} out of 5 stars`}>{"★".repeat(booking.review.rating)}{"☆".repeat(5 - booking.review.rating)}</p><p className={styles.preserve}>{booking.review.body}</p><div className={styles.reviewDate}>{new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" }).format(new Date(booking.review.createdAt))}</div></> :
       perspective === "customer" && booking.status === "completed" && paid ? <BookingReviewForm bookingId={booking.id} /> :
-      <><h3>{closed ? "Reviews unavailable" : "No review yet"}</h3><p>{closed ? "Reviews are available only for completed, paid visits. This booking is closed." : perspective === "customer" ? "You can leave a verified review after the visit is complete and payment is confirmed." : "Your customer can leave a verified review after the visit is complete and payment is confirmed."}</p></>}
+      <><h3>{closed || paymentStatus === "refunded" ? "Reviews unavailable" : "No review yet"}</h3><p>{closed ? "Reviews are available only for completed, paid visits. This booking is closed." : paymentStatus === "refunded" ? "Reviews are unavailable for fully refunded visits." : perspective === "customer" ? "You can leave a verified review after the visit is complete and payment is confirmed." : "Your customer can leave a verified review after the visit is complete and payment is confirmed."}</p></>}
   </section>;
 
   return <article className={styles.detail}>
     <header className={styles.header}><div><p className={styles.eyebrow}>Booking details</p><h2>{booking.serviceName}</h2><p>{counterpart}</p></div><div className={styles.badges}><span className={`${styles.badge} ${booking.status === "pending" ? styles.warning : styles.neutral}`}>{booking.status === "completed" ? "Complete" : labelFromSnakeCase(booking.status)}</span><span className={`${styles.badge} ${paymentTone}`}>{displayedPaymentLabel}</span></div></header>
-    <BookingDetailTabs key={`${booking.id}:${initialTab ?? "default"}`} overview={overview} payment={payment} help={help} review={review} paymentDue={perspective === "customer" && paymentDue} initialTab={initialTab} />
+    <BookingDetailTabs key={`${booking.id}:${initialTab ?? "default"}`} overview={overview} payment={payment} help={help} review={review} paymentDue={perspective === "customer" && paymentAvailable} initialTab={initialTab} />
   </article>;
 }

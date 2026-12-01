@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  customerBookingGroups, customerCalendarDay, customerPaymentDue, customerPaymentLabel,
+  customerBookingGroups, customerCalendarDay, customerPaymentAvailable, customerPaymentDue, customerPaymentLabel,
 } from "../src/lib/marketplace/customer-dashboard.ts";
 
 function booking(id, status = "accepted", paymentStatus = null, date = "2026-11-06") {
-  return { id, status, agreedPriceCents: 500, requestedDate: date, requestedStartTime: "10:00",
+  return { id, status, checkoutReady: true, agreedPriceCents: 500, requestedDate: date, requestedStartTime: "10:00",
     payment: paymentStatus === null ? null : { status: paymentStatus } };
 }
 
@@ -21,6 +21,17 @@ test("payment becomes due only after completion and a confirmed price", () => {
     assert.equal(customerPaymentDue(booking("not-finished", status)), false);
   }
   assert.equal(customerPaymentDue({ ...booking("no-price", "completed"), agreedPriceCents: null }), false);
+});
+
+test("an unpaid completed visit is actionable only when checkout readiness is confirmed", () => {
+  const finished = booking("finished", "completed");
+  assert.equal(customerPaymentAvailable(finished), true);
+  for (const checkoutReady of [false, null, undefined]) {
+    const waiting = { ...finished, checkoutReady };
+    assert.equal(customerPaymentDue(waiting), true);
+    assert.equal(customerPaymentAvailable(waiting), false);
+    assert.equal(customerPaymentLabel(waiting), "Checkout unavailable");
+  }
 });
 
 test("payment labels separate scheduled work, payment due, and confirmed payment state", () => {

@@ -14,7 +14,7 @@ function useReset(ref: RefObject<HTMLElement | null>, reset: () => void) {
   useEffect(() => { latest.current = reset; });
   useEffect(() => {
     const form = ref.current?.closest("form");
-    const handler = () => latest.current();
+    const handler = (event: Event) => { if (!event.defaultPrevented) latest.current(); };
     form?.addEventListener("reset", handler);
     return () => form?.removeEventListener("reset", handler);
   }, [ref]);
@@ -167,7 +167,9 @@ const monthNames = ["January", "February", "March", "April", "May", "June", "Jul
 function dateParts(value: string) { const date = validDate(value) ? new Date(`${value}T12:00:00`) : new Date(); return { year: date.getFullYear(), month: date.getMonth() }; }
 function isoDate(year: number, month: number, day: number) { return `${String(year).padStart(4, "0")}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`; }
 
-export function DateField({ name, id, defaultValue = "", value: controlledValue, min, max, required, disabled, className = "", onChange, ...rest }: TemporalProps) {
+type DateProps = TemporalProps & { allowedWeekdays?: readonly number[] };
+
+export function DateField({ name, id, defaultValue = "", value: controlledValue, min, max, allowedWeekdays, required, disabled, className = "", onChange, ...rest }: DateProps) {
   const [ownValue, setValue] = useState(defaultValue);
   const value = controlledValue ?? ownValue;
   const [display, setDisplay] = useState(dateToDisplay(value));
@@ -184,13 +186,14 @@ export function DateField({ name, id, defaultValue = "", value: controlledValue,
   const picker = usePopover(root, panel, input);
   const uid = useId();
   useReset(root, () => { setValue(defaultValue); setDisplay(dateToDisplay(defaultValue)); setError(""); input.current?.setCustomValidity(""); picker.setOpen(false); });
-  useEffect(() => { if (picker.open && focusDate) panel.current?.querySelector<HTMLElement>(`[data-date="${focusDate}"]`)?.focus(); }, [focusDate, picker.open, view]);
+  useEffect(() => { if (picker.open && focusDate) (panel.current?.querySelector<HTMLElement>(`[data-date="${focusDate}"]:not(:disabled)`) ?? panel.current?.querySelector<HTMLElement>("[data-date][tabindex='0']"))?.focus(); }, [focusDate, picker.open, view]);
   function check(text: string) {
     const iso = dateFromDisplay(text);
     if (!text.trim()) return "";
     if (!iso) return "Enter a valid date as MM/DD/YYYY.";
     if (min && iso < min) return `Choose ${dateToDisplay(min)} or later.`;
     if (max && iso > max) return `Choose ${dateToDisplay(max)} or earlier.`;
+    if (!dateAllowed(iso, min, max, allowedWeekdays)) return "Choose a day when this provider is available.";
     return "";
   }
   function change(next: string, text = dateToDisplay(next)) {
@@ -211,10 +214,19 @@ export function DateField({ name, id, defaultValue = "", value: controlledValue,
   }
   function dayKey(event: KeyboardEvent<HTMLButtonElement>, iso: string) {
     const jumps: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
-    if (event.key in jumps) {
-      event.preventDefault(); const date = new Date(`${iso}T12:00:00`); date.setDate(date.getDate() + jumps[event.key]);
-      const next = isoDate(date.getFullYear(), date.getMonth(), date.getDate());
-      if (dateAllowed(next, min, max)) { showMonth(date.getFullYear(), date.getMonth()); setFocusDate(next); }
+    const increment = jumps[event.key];
+    if (increment) {
+      event.preventDefault();
+      const date = new Date(`${iso}T12:00:00`);
+      const attempts = allowedWeekdays && Math.abs(increment) === 1 ? 7 : 1;
+      for (let attempt = 0; attempt < attempts; attempt++) {
+        date.setDate(date.getDate() + increment);
+        const next = isoDate(date.getFullYear(), date.getMonth(), date.getDate());
+        if (!dateAllowed(next, min, max, allowedWeekdays)) continue;
+        showMonth(date.getFullYear(), date.getMonth());
+        setFocusDate(next);
+        return;
+      }
     }
   }
   const first = new Date(0); first.setFullYear(view.year, view.month, 1);
@@ -222,7 +234,8 @@ export function DateField({ name, id, defaultValue = "", value: controlledValue,
   const firstDay = first.getDay();
   const days = last.getDate();
   const allDates = Array.from({ length: days }, (_, index) => isoDate(view.year, view.month, index + 1));
-  const rovingDate = allDates.includes(focusDate) && dateAllowed(focusDate, min, max) ? focusDate : allDates.find((iso) => dateAllowed(iso, min, max));
+  const isAllowed = (iso: string) => dateAllowed(iso, min, max, allowedWeekdays);
+  const rovingDate = allDates.includes(focusDate) && isAllowed(focusDate) ? focusDate : allDates.find(isAllowed);
   const todayParts = dateParts("");
   const today = isoDate(todayParts.year, todayParts.month, new Date().getDate());
   return <span ref={root} className={styles.root}>
@@ -231,8 +244,8 @@ export function DateField({ name, id, defaultValue = "", value: controlledValue,
     <Popover open={picker.open} panel={panel} position={picker.position} label="Choose date"><div className={styles.calendar}>
       <div className={styles.calendarTop}><button type="button" aria-label="Previous month" className={styles.smallButton} onClick={() => showMonth(view.year, view.month - 1)}><Chevron direction="left" /></button><SelectField aria-label="Month" value={String(view.month)} onChange={(event) => showMonth(view.year, Number(event.target.value))} className={styles.monthSelect}>{monthNames.map((month, index) => <option key={month} value={index}>{month}</option>)}</SelectField><input aria-label="Year" inputMode="numeric" className={styles.year} value={yearText} onChange={(event) => { const next = event.target.value.replace(/\D/g, "").slice(0, 4); setYearText(next); if (next.length === 4 && Number(next) > 0) setView({ ...view, year: Number(next) }); }} onBlur={() => setYearText(String(view.year))} /><button type="button" aria-label="Next month" className={styles.smallButton} onClick={() => showMonth(view.year, view.month + 1)}><Chevron direction="right" /></button></div>
       <div className={styles.weekdays} aria-hidden="true">{["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((day) => <span key={day}>{day}</span>)}</div>
-      <div className={styles.days}>{Array.from({ length: firstDay }, (_, index) => <span key={`blank-${index}`} />)}{Array.from({ length: days }, (_, index) => { const day = index + 1; const iso = isoDate(view.year, view.month, day); return <button type="button" key={iso} data-date={iso} aria-label={`${monthNames[view.month]} ${day}, ${view.year}`} aria-pressed={value === iso} aria-current={today === iso ? "date" : undefined} disabled={!dateAllowed(iso, min, max)} className={styles.day} tabIndex={rovingDate === iso ? 0 : -1} onKeyDown={(event) => dayKey(event, iso)} onClick={() => choose(iso)}>{day}</button>; })}</div>
-      <div className={styles.pickerFooter}>{!required && <button type="button" className={styles.textButton} onClick={() => choose("")}>Clear</button>}<button type="button" className={styles.textButton} disabled={!dateAllowed(today, min, max)} onClick={() => choose(today)}>Today</button><button type="button" className={styles.textButton} onClick={() => { picker.setOpen(false); input.current?.focus(); }}>Close</button></div>
+      <div className={styles.days}>{Array.from({ length: firstDay }, (_, index) => <span key={`blank-${index}`} />)}{Array.from({ length: days }, (_, index) => { const day = index + 1; const iso = isoDate(view.year, view.month, day); return <button type="button" key={iso} data-date={iso} aria-label={`${monthNames[view.month]} ${day}, ${view.year}`} aria-pressed={value === iso} aria-current={today === iso ? "date" : undefined} disabled={!isAllowed(iso)} className={styles.day} tabIndex={rovingDate === iso ? 0 : -1} onKeyDown={(event) => dayKey(event, iso)} onClick={() => choose(iso)}>{day}</button>; })}</div>
+      <div className={styles.pickerFooter}>{!required && <button type="button" className={styles.textButton} onClick={() => choose("")}>Clear</button>}<button type="button" className={styles.textButton} disabled={!isAllowed(today)} onClick={() => choose(today)}>Today</button><button type="button" className={styles.textButton} onClick={() => { picker.setOpen(false); input.current?.focus(); }}>Close</button></div>
     </div></Popover>
     {error && <span id={`${uid}-error`} className={styles.error} role="alert">{error}</span>}
   </span>;
@@ -251,9 +264,20 @@ export function TimeField({ name, id, defaultValue = "", value: controlledValue,
   const native = useRef<HTMLInputElement>(null);
   const picker = usePopover(root, panel, input);
   const uid = useId();
-  const selected = timeFromDisplay(value) || "09:00";
+  const bounds = min && max && min <= max ? { min, max } : null;
+  function withinHours(time: string) {
+    return !bounds || (time >= bounds.min && time <= bounds.max);
+  }
+  function clampTime(time: string) {
+    if (!bounds) return time;
+    if (time < bounds.min) return bounds.min;
+    if (time > bounds.max) return bounds.max;
+    return time;
+  }
+  const selected = clampTime(timeFromDisplay(value) || bounds?.min || "09:00");
   const [hours, minutes, seconds] = selected.split(":");
   const twentyFour = Number(hours);
+  const period = twentyFour < 12 ? "AM" : "PM";
   useEffect(() => { if (picker.open) panel.current?.querySelector<HTMLElement>("[role=combobox]")?.focus(); }, [picker.open]);
   useReset(root, () => { setValue(defaultValue); setDisplay(timeToDisplay(defaultValue)); setError(""); input.current?.setCustomValidity(""); picker.setOpen(false); });
   function check(text: string) {
@@ -268,15 +292,31 @@ export function TimeField({ name, id, defaultValue = "", value: controlledValue,
     setValue(next); setDisplay(text); setError(""); input.current?.setCustomValidity(check(text));
     if (native.current) { native.current.value = next; onChange?.({ target: native.current, currentTarget: native.current, type: "change" } as ChangeEvent<HTMLInputElement>); }
   }
-  function chooseParts(hour: number, minute: string, period: string) { change(`${String(hour % 12 + (period === "PM" ? 12 : 0)).padStart(2, "0")}:${minute}${seconds ? `:${seconds}` : ""}`); }
+  function timeValue(hour: number, minute: string, part: string) {
+    const clockHour = hour % 12 + (part === "PM" ? 12 : 0);
+    return `${String(clockHour).padStart(2, "0")}:${minute}${seconds ? `:${seconds}` : ""}`;
+  }
+  function hasHour(hour: number, part: string) {
+    return !bounds || (timeValue(hour, "59", part) >= bounds.min && timeValue(hour, "00", part) <= bounds.max);
+  }
+  function chooseParts(hour: number, minute: string, part: string) {
+    change(clampTime(timeValue(hour, minute, part)));
+  }
+  const hoursInPeriod = Array.from({ length: 12 }, (_, index) => index + 1);
   return <span ref={root} className={styles.root}>
     <span className={styles.inputWithIcon}><input {...rest} id={id} ref={input} type="text" value={display} required={required} disabled={disabled} placeholder={rest.placeholder ?? "9:00 AM"} className={`${styles.input} ${className}`} aria-describedby={[rest["aria-describedby"], error ? `${uid}-error` : ""].filter(Boolean).join(" ") || undefined} aria-invalid={Boolean(error) || rest["aria-invalid"]} onChange={(event) => change(timeFromDisplay(event.target.value), event.target.value)} onBlur={(event) => { const message = check(event.target.value); input.current?.setCustomValidity(message); setError(message); if (!message && value) setDisplay(timeToDisplay(value)); rest.onBlur?.(event); }} onInvalid={() => setError(input.current?.validationMessage ?? "Enter a time.")} onKeyDown={(event) => { if (event.key === "ArrowDown" && event.altKey) { event.preventDefault(); picker.setOpen(true); } rest.onKeyDown?.(event); }} /><button type="button" className={styles.iconButton} disabled={disabled} aria-label="Choose time" aria-expanded={picker.open} onClick={() => picker.setOpen(!picker.open)}><ClockIcon /></button></span>
     <input ref={native} name={name} type="time" value={value} min={min} max={max} step={step} required={required} disabled={disabled} tabIndex={-1} aria-hidden="true" className={styles.native} onChange={() => {}} onInvalid={(event) => { event.preventDefault(); input.current?.focus(); setError(native.current?.validationMessage ?? "Enter a valid time."); }} />
     <Popover open={picker.open} panel={panel} position={picker.position} label="Choose time"><div className={styles.timePicker}><p className={styles.pickerTitle}>Choose a time</p><div className={styles.timeFields}>
-      <label className={styles.smallLabel}>Hour<SelectField value={String(twentyFour % 12 || 12)} onChange={(event) => chooseParts(Number(event.target.value), minutes, twentyFour < 12 ? "AM" : "PM")}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}</SelectField></label>
-      <label className={styles.smallLabel}>Minute<SelectField value={minutes} onChange={(event) => chooseParts(twentyFour % 12 || 12, event.target.value, twentyFour < 12 ? "AM" : "PM")}>{Array.from({ length: 60 }, (_, index) => <option key={index} value={String(index).padStart(2, "0")}>{String(index).padStart(2, "0")}</option>)}</SelectField></label>
-      <label className={styles.smallLabel}>AM / PM<SelectField value={twentyFour < 12 ? "AM" : "PM"} onChange={(event) => chooseParts(twentyFour % 12 || 12, minutes, event.target.value)}><option value="AM">AM</option><option value="PM">PM</option></SelectField></label>
-    </div><div className={styles.pickerFooter}>{!required && <button type="button" className={styles.textButton} onClick={() => { change(""); picker.setOpen(false); input.current?.focus(); }}>Clear</button>}<button type="button" className={styles.doneButton} onClick={() => { if (!value) change(selected); picker.setOpen(false); input.current?.focus(); }}>Done</button></div></div></Popover>
+      <label className={styles.smallLabel}>Hour<SelectField aria-label="Hour" value={String(twentyFour % 12 || 12)} onChange={(event) => chooseParts(Number(event.target.value), minutes, period)}>
+        {hoursInPeriod.map((hour) => <option key={hour} value={hour} disabled={!hasHour(hour, period)}>{hour}</option>)}
+      </SelectField></label>
+      <label className={styles.smallLabel}>Minute<SelectField aria-label="Minute" value={minutes} onChange={(event) => chooseParts(twentyFour % 12 || 12, event.target.value, period)}>
+        {Array.from({ length: 60 }, (_, index) => String(index).padStart(2, "0")).map((minute) => <option key={minute} value={minute} disabled={!withinHours(timeValue(twentyFour, minute, period))}>{minute}</option>)}
+      </SelectField></label>
+      <label className={styles.smallLabel}>AM / PM<SelectField aria-label="AM or PM" value={period} onChange={(event) => chooseParts(twentyFour % 12 || 12, minutes, event.target.value)}>
+        {["AM", "PM"].map((part) => <option key={part} value={part} disabled={!hoursInPeriod.some((hour) => hasHour(hour, part))}>{part}</option>)}
+      </SelectField></label>
+    </div><div className={styles.pickerFooter}>{!required && <button type="button" className={styles.textButton} onClick={() => { change(""); picker.setOpen(false); input.current?.focus(); }}>Clear</button>}<button type="button" className={styles.doneButton} onClick={() => { if (!value || (bounds && (check(value) || !withinHours(value)))) change(selected); picker.setOpen(false); input.current?.focus(); }}>Done</button></div></div></Popover>
     {error && <span id={`${uid}-error`} className={styles.error} role="alert">{error}</span>}
   </span>;
 }

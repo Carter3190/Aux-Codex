@@ -82,6 +82,7 @@ test("customer booking links select the requested section and reject unsupported
     zod: { z },
     "@/components/dashboard/dashboard-shell": { DashboardShell: ({ children }) => React.createElement("main", null, children) },
     "@/components/dashboard/customer-icon": { CustomerIcon: () => null },
+    "@/components/dashboard/customer-bookings": { CustomerCheckoutFeedback: () => null },
     "@/components/dashboard/customer-dashboard.module.css": { default: css },
     "@/lib/marketplace/booking-messaging": { bookingConversationWritable: () => true },
     "@/lib/marketplace/booking-detail-navigation": { bookingDetailTab },

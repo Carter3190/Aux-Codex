@@ -38,6 +38,15 @@ test("unpaid completion email links to its authenticated booking and never inclu
   assert.match(rendered.html, /background:#345f94/);
 });
 
+test("completion without ready Stripe setup links to review and help without asking for payment", () => {
+  const content = createBookingCompletionEmail({ ...base, checkoutReady: false });
+  const rendered = renderBookingCompletionEmail(content, `https://app.example.test${content.actionPath}`);
+  assert.match(rendered.text, /Agreed price: \$125\.00/);
+  assert.match(rendered.text, /Checkout is currently unavailable/);
+  assert.match(rendered.text, /report an issue/);
+  assert.doesNotMatch(rendered.text, /Payment due|pay securely/);
+});
+
 test("paid and refunded legacy bookings are never asked to pay again", () => {
   for (const paymentStatus of ["paid", "partially_refunded", "refunded", "processing", "checkout_pending"]) {
     const content = createBookingCompletionEmail({ ...base, paymentStatus, paymentAmountCents: 12500, refundedAmountCents: 2500 });

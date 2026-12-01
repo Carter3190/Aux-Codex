@@ -17,14 +17,19 @@ function formatMessageTime(value: string) {
   return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(value));
 }
 
-export default async function ConversationPage({ params }: { params: Promise<{ bookingId: string }> }) {
+export default async function ConversationPage({ params, searchParams }: {
+  params: Promise<{ bookingId: string }>;
+  searchParams?: Promise<{ before?: string | string[] }>;
+}) {
   const { bookingId } = await params;
   const parsedId = z.uuid().safeParse(bookingId);
   if (!parsedId.success) notFound();
-  const conversation = await getBookingConversation(parsedId.data);
+  const beforeMessageId = z.uuid().safeParse((await searchParams)?.before).data;
+  const conversation = await getBookingConversation(parsedId.data, beforeMessageId);
   if (!conversation) notFound();
-  const { profile, booking, messages, counterpartName, canSend, perspective } = conversation;
+  const { profile, booking, messages, olderBeforeMessageId, counterpartName, canSend, perspective } = conversation;
   const readOnlyMessage = bookingConversationReadOnlyMessage(booking);
+  const conversationHref = `/dashboard/messages/${booking.id}`;
   const requested = new Date(`${booking.requestedDate}T${booking.requestedStartTime.length === 5 ? `${booking.requestedStartTime}:00` : booking.requestedStartTime}`);
   const requestedDate = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(requested);
   const requestedTime = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(requested);
@@ -40,11 +45,17 @@ export default async function ConversationPage({ params }: { params: Promise<{ b
               <h2 id="conversation-heading">Conversation</h2>
               <span className={`${styles.badge} ${styles[booking.status] ?? ""}`}>{labelFromSnakeCase(booking.status)}</span>
             </div>
-            <div className={styles.messageList} role="log" aria-label="Conversation messages" aria-live="polite" aria-relevant="additions">
+            {(olderBeforeMessageId || beforeMessageId) && (
+              <nav className={styles.messagePages} aria-label="Message history">
+                {olderBeforeMessageId && <Link href={`${conversationHref}?before=${olderBeforeMessageId}`} prefetch={false} className={styles.secondaryButton}>Older messages</Link>}
+                {beforeMessageId && <Link href={conversationHref} className={styles.secondaryButton}>Back to latest messages</Link>}
+              </nav>
+            )}
+            <div className={styles.messageList} role="log" aria-label="Conversation messages" aria-live={beforeMessageId ? "off" : "polite"} aria-relevant="additions">
               {messages.length === 0 ? (
                 <div className={styles.threadEmpty}>
-                  <h2>{canSend ? "Start the conversation" : "No messages in this conversation"}</h2>
-                  <p>{canSend ? "Ask a question or coordinate the next step for this booking." : "This booking’s conversation is closed. Contact Auxillium support if you need help."}</p>
+                  <h2>{beforeMessageId ? "No older messages found" : canSend ? "Start the conversation" : "No messages in this conversation"}</h2>
+                  <p>{beforeMessageId ? "Return to the latest messages to view the conversation." : canSend ? "Ask a question or coordinate the next step for this booking." : "This booking’s conversation is closed. Contact Auxillium support if you need help."}</p>
                 </div>
               ) : messages.map((message) => {
                 const isOwn = message.senderId === profile.id;
@@ -57,9 +68,10 @@ export default async function ConversationPage({ params }: { params: Promise<{ b
                   </article>
                 );
               })}
-              <ConversationLiveUpdates messageCount={messages.length} />
+              {!beforeMessageId && <ConversationLiveUpdates latestMessageId={messages.at(-1)?.id} />}
             </div>
-            {canSend ? <MessageComposer bookingId={booking.id} /> : <p className={styles.readOnly}>{readOnlyMessage}</p>}
+            {!canSend && <p className={styles.readOnly}>{readOnlyMessage}</p>}
+            {canSend && !beforeMessageId && <MessageComposer bookingId={booking.id} />}
           </section>
           <aside className={styles.details} aria-labelledby="conversation-booking-details">
             <h2 id="conversation-booking-details">Booking details</h2>

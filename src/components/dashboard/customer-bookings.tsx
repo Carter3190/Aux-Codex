@@ -52,17 +52,27 @@ export function CustomerEmptyState({ title, children, browse = false, featured =
   );
 }
 
-export function CustomerCheckoutFeedback({ payment }: { payment?: string }) {
+export function CustomerCheckoutFeedback({ payment, booking }: { payment?: string; booking?: BookingRequest }) {
   if (payment !== "success" && payment !== "cancelled") return null;
+
+  const recordedStatus = booking?.payment?.status;
+  const settled = recordedStatus === "paid" || recordedStatus === "partially_refunded" || recordedStatus === "refunded";
+  const failed = recordedStatus === "expired" || recordedStatus === "failed";
+  const processing = recordedStatus === "processing";
+  const title = settled ? "Payment updated" : failed ? "Payment needs attention" : processing
+    ? "Payment is processing" : payment === "cancelled" ? "You returned from checkout" : "Check your payment status";
+  const message = settled ? `Current status: ${customerPaymentLabel(booking!)}.`
+    : failed ? "Review the current payment status for your booking. You can retry once checkout is available."
+    : processing ? "Stripe is confirming your payment. The booking shows its latest status."
+    : "Open the booking for the latest payment status and next steps.";
+
   return (
-    <section className={`${styles.feedback} ${payment === "cancelled" ? styles.feedbackWarning : ""}`} role="status">
-      <CustomerIcon name={payment === "success" ? "check" : "pending"} />
+    <section className={`${styles.feedback} ${failed ? styles.feedbackWarning : ""}`} role="status">
+      <CustomerIcon name={settled ? "check" : "pending"} />
       <div>
-        <h2>{payment === "success" ? "Stripe checkout completed." : "Checkout was not completed."}</h2>
-        <p>{payment === "success"
-          ? "Your payment is being confirmed. The booking’s payment status will show Paid once Stripe confirmation is reconciled."
-          : "No new payment was confirmed. You can continue secure checkout from the booking’s details."}</p>
-        <Link href="/dashboard/customer/bookings" className={styles.textLink}>View your bookings <CustomerIcon name="arrow" /></Link>
+        <h2>{title}</h2>
+        <p>{message}</p>
+        {!booking && <Link href="/dashboard/customer/bookings" className={styles.textLink}>View your bookings <CustomerIcon name="arrow" /></Link>}
       </div>
     </section>
   );

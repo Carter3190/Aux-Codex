@@ -43,6 +43,18 @@ function database({ rows = {}, claims = { sub: memberId, email: "member@example.
   return {
     calls,
     auth: { getClaims: async () => ({ data: { claims }, error: claimsError }) },
+    async rpc(name, args) {
+      calls.push([name, "rpc", args]);
+      if (name === "get_booking_message_previews") {
+        return { data: args.requested_booking_ids.map((id) => ({
+          booking_id: id,
+          last_message: (rows.booking_messages ?? []).find((message) => message.booking_id === id) ?? null,
+          payment_status: rows.booking_payments?.find((payment) => payment.booking_id === id)?.status ?? null,
+        })), error: null };
+      }
+      if (name === "get_booking_message_page") return { data: rows.booking_messages ?? [], error: null };
+      assert.fail(`Unexpected RPC ${name}`);
+    },
     from(table) {
       calls.push([table, "from"]);
       const result = () => ({ data: rows[table] ?? [], error: null });
@@ -189,14 +201,14 @@ test("dual-account inbox combines only the member's two booking roles and labels
   const db = database({ rows: { booking_requests: [asCustomer, asProvider], booking_messages: [{ id: "message", booking_id: asProvider.id, sender_id: otherId, body: "Hello", created_at: "2026-11-23T01:00:00Z" }] } });
   const inbox = await loadMarketplace(profile, db).getConversationInbox();
   assert.deepEqual(db.calls.filter((call) => call[1] === "or"), [["booking_requests", "or", `customer_id.eq.${memberId},provider_id.eq.${memberId}`]]);
-  assert.deepEqual(db.calls.find((call) => call[0] === "booking_messages" && call[1] === "in"), ["booking_messages", "in", "booking_id", [asCustomer.id, asProvider.id]]);
+  assert.deepEqual(db.calls.find((call) => call[0] === "get_booking_message_previews"), ["get_booking_message_previews", "rpc", { requested_booking_ids: [asCustomer.id, asProvider.id] }]);
   assert.deepEqual(inbox.conversations.map((conversation) => conversation.counterpartName), ["Their Customer", "Their Provider"]);
   assert.equal(inbox.conversations[0].lastMessage.body, "Hello");
   for (const [role, customerAccess, column] of [["customer", true, "customer_id"], ["provider", false, "provider_id"]]) {
     const singleDb = database({ rows: { booking_requests: [] } });
     await loadMarketplace({ ...profile, role, customerAccess }, singleDb).getConversationInbox();
     assert.deepEqual(singleDb.calls.find((call) => call[1] === "eq"), ["booking_requests", "eq", column, memberId]);
-    assert.ok(!singleDb.calls.some((call) => call[1] === "or" || call[0] === "booking_messages"));
+    assert.ok(!singleDb.calls.some((call) => call[1] === "or" || call[0] === "get_booking_message_previews"));
   }
 });
 
@@ -230,6 +242,27 @@ test("conversation context follows participation while retaining the account's p
   const unrelated = database({ rows: { booking_requests: bookingRow({ customer_id: otherId, provider_id: "unrelated" }) } });
   assert.equal(await loadMarketplace(profile, unrelated).getBookingConversation(bookingId), null);
   assert.deepEqual([...new Set(unrelated.calls.map((call) => call[0]))], ["booking_requests"]);
+});
+
+test("closed empty inbox entries stay closed and older pages keep chronological order", async () => {
+  const oldCompletion = bookingRow({ status: "completed", completed_at: "2025-01-01T00:00:00Z" });
+  const paidDb = database({ rows: { booking_requests: [oldCompletion], booking_payments: [{ booking_id: bookingId, status: "paid" }] } });
+  const unpaidDb = database({ rows: { booking_requests: [oldCompletion] } });
+  assert.equal((await loadMarketplace(profile, paidDb).getConversationInbox()).conversations[0].canSend, false);
+  assert.equal((await loadMarketplace(profile, unpaidDb).getConversationInbox()).conversations[0].canSend, true);
+
+  const messages = Array.from({ length: 51 }, (_, index) => ({ id: String(51 - index), booking_id: bookingId, sender_id: memberId, body: "A message", created_at: "2026-11-23T01:00:00Z" }));
+  const db = database({ rows: { booking_requests: bookingRow(), booking_messages: messages } });
+  const conversation = await loadMarketplace(profile, db).getBookingConversation(bookingId, otherId);
+  assert.equal(conversation.messages.length, 50);
+  assert.equal(conversation.messages[0].id, "2");
+  assert.equal(conversation.messages.at(-1).id, "51");
+  assert.equal(conversation.olderBeforeMessageId, "2");
+  assert.deepEqual(db.calls.find((call) => call[0] === "get_booking_message_page"), ["get_booking_message_page", "rpc", {
+    requested_booking_id: bookingId,
+    before_message_id: otherId,
+    page_size: 51,
+  }]);
 });
 
 test("marketplace actions derive the account id from claims and require the requested capability", async () => {

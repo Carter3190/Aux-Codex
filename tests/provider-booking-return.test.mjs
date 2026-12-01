@@ -6,6 +6,7 @@ import React from "react";
 import * as jsx from "react/jsx-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
 import { z } from "zod";
+import { passwordSchema } from "../src/lib/auth/password-policy.ts";
 import * as returns from "../src/lib/auth/return-path.ts";
 import { getRequiredLegalAgreements } from "../src/lib/legal/agreements.ts";
 
@@ -55,6 +56,7 @@ function signup({ session = null } = {}) {
       updateUser: async (input) => { cleanups.push(input); return { error: null }; },
     } }) },
     "@/lib/legal/agreements": { getRequiredLegalAgreements },
+    "./password-policy": { passwordSchema },
   });
   return { signUp: actions.signUp, calls, cleanups };
 }
@@ -176,6 +178,7 @@ test("the public provider profile and login account-creation link preserve the s
     "@/lib/auth/access": { hasCustomerAccess: () => false },
     "@/lib/legal/data": { getLegalAcceptanceStatus: () => { throw Error("Anonymous page cannot record legal review"); } },
     "@/lib/marketplace/data": { getApprovedProvider: async () => provider },
+    "@/lib/marketplace/booking-availability": { bookingDateBounds: () => ({}) },
     "@/lib/providers/presentation": { formatPrice: () => "", weekdays: [] },
   }).default;
   const html = renderToStaticMarkup(await profilePage({ params: Promise.resolve({ providerId }) }));

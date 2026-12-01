@@ -60,8 +60,9 @@ export function SignupForm({ defaultRole, nextPath }: SignupFormProps) {
         <label className={styles.consent}>
           <input type="checkbox" name="terms" value="accepted" required checked={agreed} onChange={(event) => setAgreed(event.target.checked)} />
           <span>
-            I agree to the current <Link href="/terms" className={styles.textLink}>Terms of Service</Link> and acknowledge the <Link href="/privacy" className={styles.textLink}>Privacy Policy</Link>.
-            {role === "provider" && <> I also agree to the <Link href="/provider-agreement" className={styles.textLink}>Provider Agreement</Link> and <Link href="/provider-standards" className={styles.textLink}>Provider Standards</Link>.</>}
+            I agree to the current <Link href="/terms" className={styles.textLink} target="_blank" rel="noopener noreferrer">Terms of Service</Link> and acknowledge the <Link href="/privacy" className={styles.textLink} target="_blank" rel="noopener noreferrer">Privacy Policy</Link>.
+            {role === "provider" && <> I also agree to the <Link href="/provider-agreement" className={styles.textLink} target="_blank" rel="noopener noreferrer">Provider Agreement</Link> and <Link href="/provider-standards" className={styles.textLink} target="_blank" rel="noopener noreferrer">Provider Standards</Link>.</>}
+            <span className={styles.consentHint}>Agreements open in a new tab.</span>
           </span>
         </label>
         {state.fieldErrors?.terms && <p className={styles.error}>{state.fieldErrors.terms[0]}</p>}

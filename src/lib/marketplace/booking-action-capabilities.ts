@@ -17,6 +17,10 @@ export function providerBookingActionMessage(
       return "This service needs current credential approval for the visit date before you can accept this request.";
     case "slot_unavailable":
       return "You already accepted another booking at this time. You can still decline this request.";
+    case "start_passed":
+      return "The scheduled start has passed. Ask the customer to request a new time, or decline this request.";
+    case "payments_required":
+      return "Finish setting up Stripe payments before accepting new bookings.";
     case "request_closed":
       return "This request has already received a response.";
     case "price_unavailable":

@@ -8,13 +8,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getRequiredLegalAgreements } from "@/lib/legal/agreements";
 import type { AuthFormState, ConfirmationFormState } from "./types";
 import { bookingProviderIdFromReturnPath, safeDashboardReturnPath } from "./return-path";
-
-const passwordSchema = z
-  .string()
-  .min(8, "Use at least 8 characters.")
-  .max(72, "Use no more than 72 characters.")
-  .regex(/[A-Za-z]/, "Include at least one letter.")
-  .regex(/[0-9]/, "Include at least one number.");
+import { passwordSchema } from "./password-policy";
 
 const signUpSchema = z.object({
   fullName: z
@@ -57,10 +51,6 @@ function friendlyAuthError(message: string) {
 
   if (normalized.includes("invalid login credentials")) {
     return "The email or password is incorrect.";
-  }
-
-  if (normalized.includes("email not confirmed")) {
-    return "Confirm your email address before signing in.";
   }
 
   if (normalized.includes("rate limit")) {
@@ -158,7 +148,11 @@ export async function signIn(
   const { error } = await supabase.auth.signInWithPassword(parsed.data);
 
   if (error) {
-    return { message: friendlyAuthError(error.message) };
+    const needsConfirmation = error.code === "email_not_confirmed" ||
+      error.message.toLowerCase().includes("email not confirmed");
+    return needsConfirmation
+      ? { message: "Confirm your email address before signing in.", confirmationEmail: parsed.data.email }
+      : { message: friendlyAuthError(error.message) };
   }
 
   revalidatePath("/", "layout");

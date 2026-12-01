@@ -305,7 +305,7 @@ export async function startBookingCheckout(
 
   if (!isStripeConnectWebhookConfigured()) {
     return failure(
-      "Secure checkout will open after the signed Stripe connected-account webhook is configured.",
+      "Checkout is temporarily unavailable. Please try again later or contact support.",
     );
   }
 
@@ -345,10 +345,12 @@ export async function startBookingCheckout(
       .select("stripe_account_id")
       .eq("provider_id", bookingResult.data.provider_id)
       .single();
-    if (accountResult.error || !accountResult.data) {
-      return failure(
-        "This provider must finish Stripe payout setup before payment.",
-      );
+    if (accountResult.error && accountResult.error.code !== "PGRST116") {
+      return failure("Checkout is temporarily unavailable. Please try again or contact support.");
+    }
+    if (!accountResult.data) {
+      revalidatePath("/dashboard/customer", "layout");
+      return failure("Your provider needs to finish setting up payments before checkout is available.");
     }
 
     const accountRow = accountResult.data as PaymentAccountRow;
@@ -357,9 +359,8 @@ export async function startBookingCheckout(
       accountRow.stripe_account_id,
     );
     if (!accountStatus.ready) {
-      return failure(
-        "This provider must finish Stripe payout setup before payment.",
-      );
+      revalidatePath("/dashboard/customer", "layout");
+      return failure("Your provider needs to finish setting up payments before checkout is available.");
     }
 
     const preparedResult = await supabase.rpc("prepare_booking_payment", {
@@ -493,8 +494,8 @@ export async function startBookingCheckout(
             auxilium_provider_id: prepared.provider_id,
           },
           expires_at: Math.floor(Date.now() / 1000) + 30 * 60,
-          success_url: `${appUrl}/dashboard/customer?payment=success&session_id={CHECKOUT_SESSION_ID}`,
-          cancel_url: `${appUrl}/dashboard/customer?payment=cancelled`,
+          success_url: `${appUrl}/dashboard/customer/bookings/${bookingId.data}?tab=payment&payment=success`,
+          cancel_url: `${appUrl}/dashboard/customer/bookings/${bookingId.data}?tab=payment&payment=cancelled`,
         },
         {
           idempotencyKey: `auxilium_booking_${bookingId.data}_attempt_${prepared.checkout_attempt}`,

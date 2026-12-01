@@ -47,9 +47,12 @@ export function supportActionsFor(account: SupportAccountAccess | null): Support
       {
         key: "sign-in",
         title: "Account access",
-        body: "Sign in with your confirmed email. If you just registered, check for the confirmation message.",
+        body: "Sign in, reset your password, or check your inbox for your confirmation email.",
         icon: "help",
-        actions: [{ label: "Go to sign in", href: "/login" }],
+        actions: [
+          { label: "Go to sign in", href: "/login" },
+          { label: "Reset password", href: "/forgot-password" },
+        ],
       },
     ];
   }

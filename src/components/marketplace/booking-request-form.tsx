@@ -2,13 +2,16 @@
 
 import { DateField, SelectField, TimeField } from "@/components/ui/fields";
 import Link from "next/link";
-import { useActionState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { requestBooking } from "@/lib/marketplace/actions";
+import { availabilityForDate, latestBookingStart } from "@/lib/marketplace/booking-availability";
 import {
   initialMarketplaceActionState,
   type MarketplaceService,
+  type PublicAvailability,
 } from "@/lib/marketplace/types";
 import { formatPrice } from "@/lib/providers/presentation";
+import { dateAllowed, timeToDisplay } from "@/components/ui/field-values";
 import { BookingRequestConfirmation } from "./booking-request-confirmation";
 import styles from "./booking-request.module.css";
 
@@ -24,22 +27,41 @@ export function BookingRequestForm({
   providerId,
   providerName,
   services,
+  availability,
   minimumDate,
+  maximumDate,
 }: {
   providerId: string;
   providerName: string;
   services: MarketplaceService[];
+  availability: PublicAvailability[];
   minimumDate: string;
+  maximumDate: string;
 }) {
+  const formRef = useRef<HTMLFormElement>(null);
+  const [date, setDate] = useState("");
+  const allowedWeekdays = availability.map((day) => day.weekday);
+  const hours = dateAllowed(date, minimumDate, maximumDate, allowedWeekdays)
+    ? availabilityForDate(availability, date)
+    : undefined;
   const [state, action, pending] = useActionState(
     requestBooking,
     initialMarketplaceActionState,
   );
 
+  useEffect(() => {
+    const form = formRef.current;
+    // React may request a form reset before the server response. A successful request
+    // replaces the form. Retain the draft while a request can still be corrected.
+    const preserveDraft = (event: Event) => event.preventDefault();
+    form?.addEventListener("reset", preserveDraft, { capture: true });
+    return () => form?.removeEventListener("reset", preserveDraft, { capture: true });
+  }, []);
+
   if (state.status === "success") return <BookingRequestConfirmation focusOnMount />;
 
   return (
-    <form action={action} className={styles.form}>
+    <form ref={formRef} action={action} className={styles.form}>
       <input type="hidden" name="providerId" value={providerId} />
       <label className={styles.field}>
         Service
@@ -62,6 +84,9 @@ export function BookingRequestForm({
           <DateField
             name="requestedDate"
             min={minimumDate}
+            max={maximumDate}
+            allowedWeekdays={allowedWeekdays}
+            onChange={(event) => setDate(event.target.value)}
             required
             className={inputClass}
           />
@@ -70,10 +95,19 @@ export function BookingRequestForm({
         <label className={styles.field}>
           Preferred start time
           <TimeField
+            key={date}
             name="requestedTime"
+            min={hours?.startTime}
+            max={hours && latestBookingStart(hours.endTime)}
+            disabled={!hours}
             required
             className={inputClass}
           />
+          <span className={styles.hint}>
+            {hours
+              ? `Start times: ${timeToDisplay(hours.startTime)} to ${timeToDisplay(latestBookingStart(hours.endTime))}.`
+              : "Choose an available date to see start times."}
+          </span>
           <FieldError message={state.fieldErrors?.requestedTime?.[0]} />
         </label>
       </div>

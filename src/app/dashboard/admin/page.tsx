@@ -6,6 +6,7 @@ import { ProviderReviewForm } from "@/components/admin/provider-review-form";
 import { ProviderServiceCredentialReviewForm } from "@/components/admin/provider-service-credential-review-form";
 import { DashboardShell } from "@/components/dashboard/dashboard-shell";
 import styles from "@/components/admin/admin-pages.module.css";
+import { credentialApprovalUnavailableReason } from "@/lib/providers/credential-review";
 import { getAdminProviderApplications } from "@/lib/providers/data";
 import {
   formatPrice,
@@ -33,6 +34,7 @@ export default async function AdminDashboardPage({
   const query = await searchParams;
   const selectedId = query.provider;
   const filter = query.filter === "pending" || query.filter === "updates" ? query.filter : "all";
+  const queuePath = filter === "all" ? "/dashboard/admin" : `/dashboard/admin?filter=${filter}`;
   const { admin, applications, serviceReviewAvailable } = await getAdminProviderApplications();
   const selectedApplication = selectedId ? applications.find((application) => application.profile.id === selectedId) : undefined;
   const filteredApplications = applications.filter((application) => {
@@ -51,7 +53,7 @@ export default async function AdminDashboardPage({
       title={selectedApplication ? selectedApplication.details.businessName || selectedApplication.profile.fullName : "Provider review queue"}
       description={selectedId ? "Review the profile, service requirements, and private evidence before making a decision." : "Review each application and its service requirements before making a decision."}
     >
-      {selectedId && <Link href="/dashboard/admin" className={navigation.backAction}>← Review queue</Link>}
+      {selectedId && <Link href={queuePath} className={navigation.backAction}>← Review queue</Link>}
       {!selectedId && <>
       <div className="grid gap-4 sm:grid-cols-3">
         <div className="rounded-2xl border border-border bg-white p-5">
@@ -362,6 +364,7 @@ export default async function AdminDashboardPage({
                                 credentialId={credential.id}
                                 reviewStatus={credential.reviewStatus}
                                 reviewNotes={credential.reviewNotes}
+                                approvalUnavailableReason={credentialApprovalUnavailableReason(credential)}
                               />
                             </div>
                           ))
@@ -463,7 +466,7 @@ export default async function AdminDashboardPage({
                   <span className={styles.badge}>{labelFromSnakeCase(application.profile.providerStatus)}</span>
                   <p>{application.details.submittedAt ? `Submitted ${formatDate(application.details.submittedAt)}` : "Application not yet submitted"} · {application.completion.percentage}% complete</p>
                 </div>
-                <Link className={styles.button} href={`/dashboard/admin?provider=${encodeURIComponent(application.profile.id)}`}>{application.details.submittedAt ? "Review application" : "View application"}</Link>
+                <Link className={styles.button} href={`/dashboard/admin?provider=${encodeURIComponent(application.profile.id)}${filter === "all" ? "" : `&filter=${filter}`}`}>{application.details.submittedAt ? "Review application" : "View application"}</Link>
               </article>
             ))}
           </section>

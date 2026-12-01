@@ -81,7 +81,7 @@ export type BookingStatus =
 
 export type ProviderBookingActions = {
   canAccept: boolean;
-  acceptUnavailableReason: "approval_required" | "service_review_required" | "slot_unavailable" | "request_closed" | "unavailable" | null;
+  acceptUnavailableReason: "approval_required" | "service_review_required" | "slot_unavailable" | "start_passed" | "payments_required" | "request_closed" | "unavailable" | null;
   canSetPrice: boolean;
   priceUnavailableReason: "approval_required" | "price_unavailable" | "checkout_started" | "unavailable" | null;
 };
@@ -110,6 +110,9 @@ export type BookingRequest = {
   review: VerifiedReview | null;
   supportCase: BookingCase | null;
   providerActions?: ProviderBookingActions;
+  scheduledStart?: string | null;
+  scheduledStartReached?: boolean;
+  checkoutReady?: boolean | null;
 };
 
 export type BookingMessage = {
@@ -124,12 +127,14 @@ export type ConversationSummary = {
   booking: BookingRequest;
   counterpartName: string;
   lastMessage: BookingMessage | null;
+  canSend: boolean;
 };
 
 export type BookingConversation = {
   profile: CurrentProfile;
   booking: BookingRequest;
   messages: BookingMessage[];
+  olderBeforeMessageId: string | null;
   perspective: "customer" | "provider";
   counterpartName: string;
   canSend: boolean;

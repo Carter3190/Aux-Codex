@@ -51,6 +51,7 @@ function completionAction({
 function completionForm(paths = [], id = bookingId) {
   const form = new FormData();
   form.set("bookingId", id);
+  form.set("workFinished", "confirmed");
   paths.forEach((path) => form.append("completionPhotoPaths", path));
   return form;
 }
@@ -60,6 +61,16 @@ test("completion rejects an invalid booking before authorization, photos or noti
   const result = await harness.action({}, completionForm(photoPaths, "not-a-booking-id"));
   assert.equal(result.status, "error");
   assert.match(result.message, /Invalid booking request/);
+  assert.deepEqual(harness.events, []);
+});
+
+test("completion requires the provider to confirm the agreed work is finished", async () => {
+  const harness = completionAction();
+  const form = completionForm(photoPaths);
+  form.delete("workFinished");
+  const result = await harness.action({}, form);
+  assert.equal(result.status, "error");
+  assert.match(result.message, /finished the agreed work/);
   assert.deepEqual(harness.events, []);
 });
 

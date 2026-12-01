@@ -30,7 +30,7 @@ type PhotoRow = {
 };
 
 function safeCompletionError(message?: string) {
-  const expected = ["Only provider", "Only accepted", "Booking request not found", "future booking", "agreed final price", "existing checkout", "fully refunded", "Completion photos cannot", "Choose up to five", "completion photo"];
+  const expected = ["Only provider", "Only accepted", "Booking request not found", "future booking", "scheduled to start", "agreed final price", "existing checkout", "fully refunded", "Completion photos cannot", "Choose up to five", "completion photo"];
   return message && expected.some((part) => message.toLowerCase().includes(part.toLowerCase()))
     ? message
     : "The visit could not be completed. Please reload and try again.";

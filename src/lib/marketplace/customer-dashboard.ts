@@ -42,7 +42,12 @@ export function customerPaymentDue(booking: BookingRequest) {
     (!booking.payment || ["failed", "expired", "checkout_pending"].includes(booking.payment.status));
 }
 
+export function customerPaymentAvailable(booking: BookingRequest) {
+  return customerPaymentDue(booking) && booking.checkoutReady === true;
+}
+
 export function customerPaymentLabel(booking: BookingRequest) {
+  if (customerPaymentDue(booking) && booking.checkoutReady !== true) return "Checkout unavailable";
   if (booking.payment) return customerPaymentLabels[booking.payment.status];
   if (customerPaymentDue(booking)) return "Payment due";
   if (booking.status === "accepted") return booking.agreedPriceCents === null ? "Awaiting final price" : "Pay after service";

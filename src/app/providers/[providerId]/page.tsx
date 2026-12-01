@@ -11,18 +11,13 @@ import { hasCustomerAccess } from "@/lib/auth/access";
 import { providerBookingReturnPath } from "@/lib/auth/return-path";
 import { getLegalAcceptanceStatus } from "@/lib/legal/data";
 import { getApprovedProvider } from "@/lib/marketplace/data";
+import { bookingDateBounds } from "@/lib/marketplace/booking-availability";
 import type { PublicServiceCredentialCheck } from "@/lib/marketplace/types";
 import { formatPrice, weekdays } from "@/lib/providers/presentation";
 
 export const metadata: Metadata = {
   title: "Provider profile",
 };
-
-function tomorrowDate() {
-  const date = new Date();
-  date.setDate(date.getDate() + 1);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
 
 function formatReviewDate(date: string) {
   return new Intl.DateTimeFormat("en-US", {
@@ -86,6 +81,7 @@ export default async function ProviderProfilePage({
 
   const serviceChecks = new Map(provider.serviceChecks.map((check) => [check.serviceId, check]));
   const requestReturn = encodeURIComponent(providerBookingReturnPath(provider.providerId)!);
+  const hasHours = provider.availability.length > 0;
 
   return (
     <main className={styles.page}>
@@ -235,14 +231,14 @@ export default async function ProviderProfilePage({
         <div className={styles.bookingRow}>
           <section className={styles.panel} aria-labelledby="provider-availability-title">
             <h2 id="provider-availability-title" className={styles.sectionTitle}>Availability</h2>
-            <ul className={styles.availabilityList}>
+            {hasHours ? <ul className={styles.availabilityList}>
               {provider.availability.map((day) => (
                 <li key={day.weekday}>
                   <span>{weekdays[day.weekday]}</span>
                   <span className={styles.availabilityTime}>{day.startTime}–{day.endTime}</span>
                 </li>
               ))}
-            </ul>
+            </ul> : <p className={styles.bookingIntro}>This provider has no hours available for new requests right now.</p>}
           </section>
           <aside id="request-booking" className={styles.bookingPanel}>
             <p className={styles.eyebrow}>{provider.bookingEligible ? "Request a booking" : "Booking availability"}</p>
@@ -258,18 +254,23 @@ export default async function ProviderProfilePage({
             <div className={styles.bookingForm}>
               {profile?.id === provider.providerId ? (
                 <div className={styles.accountNotice}>
-                  This is your public profile. Customers can request your available services here.
+                  {provider.bookingEligible
+                    ? "This is your public profile. Customers can request your available services here."
+                    : "This is your public profile. New booking requests are currently unavailable."}
                 </div>
               ) : !provider.bookingEligible ? (
                 <div className={styles.bookingUnavailable}>
-                  Check back for booking availability after Auxillium reviews the service.
+                  {hasHours
+                    ? "Check back for booking availability after Auxillium reviews the service."
+                    : "Check back when this provider adds hours for new bookings."}
                 </div>
               ) : profile && hasCustomerAccess(profile) ? (
                 <BookingRequestForm
                   providerId={provider.providerId}
                   providerName={provider.displayName}
                   services={provider.bookableServices}
-                  minimumDate={tomorrowDate()}
+                  availability={provider.availability}
+                  {...bookingDateBounds()}
                 />
               ) : profile ? (
                 <div className={styles.accountNotice}>

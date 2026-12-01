@@ -89,6 +89,14 @@ Keep the **Confirm signup** email link as:
 {{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next=/dashboard
 ```
 
+In **Authentication → Email Templates → Reset password**, use this link for the
+reset button. The app verifies the recovery token when the person submits a new
+password, so an email security scanner visiting the link won’t use it up.
+
+```html
+<a href="{{ .SiteURL }}/auth/reset-password?token_hash={{ .TokenHash }}">Reset your Auxillium password</a>
+```
+
 ## 5. Configure transactional email
 
 The verified Resend domain `auth.theauxillium.com` can send marketplace alerts.

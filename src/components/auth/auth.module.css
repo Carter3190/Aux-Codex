@@ -31,6 +31,10 @@
 .secondary:hover { background: var(--aux-soft); }
 .primary:disabled { cursor: not-allowed; opacity: .5; }
 .textLink { color: var(--brand); text-decoration: underline; text-underline-offset: 3px; font-weight: 500; }
+.recoveryLink { margin-top: -10px; font-size: 13px; }
+.recoverySection { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--border); }
+.recoverySection .footnote { margin-top: 0; }
+.recoverySection .form { margin-top: 14px; gap: 14px; }
 .footnote { margin: 23px 0 0; color: var(--muted); font-size: 12px; line-height: 1.8; }
 .actions { display: grid; gap: 12px; margin-top: 22px; }
 .roleFieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -43,6 +47,7 @@
 .roleChoice input:focus-visible + span { outline: 2px solid var(--brand); outline-offset: 3px; }
 .consent { display: flex; align-items: flex-start; gap: 10px; color: var(--muted); font-size: 12px; line-height: 1.8; }
 .consent input { width: 16px; height: 16px; margin-top: 4px; flex-shrink: 0; accent-color: var(--brand); }
+.consentHint { display: block; margin-top: 4px; }
 .icon { display: flex; width: 40px; height: 40px; align-items: center; justify-content: center; margin-bottom: 24px; border-radius: 11px; background: var(--aux-tint-gradient); color: var(--brand); }
 @media (max-width: 600px) {
   .content { padding: 26px 18px 34px; }

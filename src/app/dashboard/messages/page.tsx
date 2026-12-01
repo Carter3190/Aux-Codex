@@ -41,7 +41,7 @@ export default async function MessagesPage() {
                       <span className={`${styles.badge} ${styles[conversation.booking.status] ?? ""}`}>{labelFromSnakeCase(conversation.booking.status)}</span>
                     </div>
                     <p className={styles.service}>{conversation.booking.serviceName}</p>
-                    <p className={styles.lastMessage}>{conversation.lastMessage?.body ?? "No messages yet. Open the conversation to say hello."}</p>
+                    <p className={styles.lastMessage}>{conversation.lastMessage?.body ?? (conversation.canSend ? "No messages yet. Open the conversation to say hello." : "This conversation closed without any messages.")}</p>
                   </div>
                   <div className={styles.inboxAction}>
                     <time dateTime={activity}>{formatActivityDate(activity)}</time>

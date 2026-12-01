@@ -5,7 +5,7 @@ import { CustomerIcon } from "@/components/dashboard/customer-icon";
 import { CustomerEmptyState, CustomerPaymentBadge } from "@/components/dashboard/customer-bookings";
 import styles from "@/components/dashboard/customer-dashboard.module.css";
 import { getCustomerBookings } from "@/lib/marketplace/data";
-import { customerBookingPath, customerPaymentDue, formatCustomerMoney } from "@/lib/marketplace/customer-dashboard";
+import { customerBookingPath, customerPaymentAvailable, customerPaymentDue, formatCustomerMoney } from "@/lib/marketplace/customer-dashboard";
 
 export const metadata: Metadata = { title: "Your payments" };
 
@@ -25,7 +25,7 @@ export default async function CustomerPaymentsPage() {
                   {payment && payment.refundedAmountCents > 0 && <p>Refunded: {formatCustomerMoney(payment.refundedAmountCents)}</p>}
                 </div>
                 <div><span className={styles.paymentAmount}>{formatCustomerMoney(payment?.amountCents ?? booking.agreedPriceCents!)}</span><CustomerPaymentBadge booking={booking} /></div>
-                <Link className={styles.secondaryButton} href={customerBookingPath(booking.id, "payment")}>{customerPaymentDue(booking) ? "Review & pay" : "View payment"} <CustomerIcon name="arrow" /></Link>
+                <Link className={styles.secondaryButton} href={customerBookingPath(booking.id, "payment")}>{customerPaymentAvailable(booking) ? "Review & pay" : "View payment"} <CustomerIcon name="arrow" /></Link>
               </article>
             );
           })}</div>
