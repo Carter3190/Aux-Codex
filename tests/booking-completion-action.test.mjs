@@ -30,6 +30,9 @@ function completionAction({
       notifyBookingCompletion: async (input) => { events.push("notify"); notifications.push(input); return notify(input); },
     },
     "@/lib/legal/agreements": { CURRENT_TERMS_VERSION: "test-constant-unused-by-completion" },
+    "@/lib/payments/data": {
+      getProviderPaymentSetup: () => { throw new Error("Completion must not check Stripe setup"); },
+    },
     "@/lib/supabase/server": { createClient: () => { throw new Error("Completion must use its authorized provider client"); } },
     "./data": { requireMarketplaceActionRole: async (role) => {
       events.push(`authenticate:${role}`);
