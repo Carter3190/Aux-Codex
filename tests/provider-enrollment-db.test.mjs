@@ -8,6 +8,7 @@ import { PGlite } from "@electric-sql/pglite";
 // never contact Supabase, Stripe, or real customers.
 const migrations = new URL("../supabase/migrations/", import.meta.url);
 const enrollmentFile = "20261123000000_existing_customer_provider_application.sql";
+const publicPaymentGateFile = "20261201010000_public_booking_payment_gate.sql";
 const customer = "50000000-0000-4000-8000-000000000001";
 const stranger = "50000000-0000-4000-8000-000000000002";
 const provider = "50000000-0000-4000-8000-000000000003";
@@ -207,6 +208,64 @@ test("existing-customer provider enrollment preserves identity and customer capa
       const before = Object.fromEntries(await Promise.all(preservedTables.map(async (table) => [table, await rows(db, table)])));
       await db.exec(await source(enrollmentFile));
       for (const table of preservedTables) assert.deepEqual(await rows(db, table), before[table]);
+    });
+  } finally { await db.close(); }
+});
+
+test("public booking requests require payment readiness while approved provider profiles stay visible", async (t) => {
+  const { db, service } = await database();
+  try {
+    for (const name of (await readdir(migrations))
+      .filter((name) => name.endsWith(".sql") && name >= enrollmentFile && name <= publicPaymentGateFile)
+      .sort()) {
+      try { await db.exec(await source(name)); }
+      catch (error) { throw new Error(`Migration ${name}: ${error.message}`, { cause: error }); }
+    }
+
+    const completed = await addBooking(db, service, { status: "completed" });
+    const paid = await addPaid(db, completed);
+    const readReady = async (providerId = provider, role = "anon", who = null) => {
+      const result = await as(db, who, () => db.query(
+        "select get_public_provider_payment_readiness($1) as ready",
+        [providerId],
+      ), role);
+      return result.rows[0].ready;
+    };
+    const paymentNotReady = /finishing payment setup and cannot accept new requests yet/;
+
+    await t.test("individually incomplete capabilities halt new requests", async () => {
+      assert.equal(await readReady(), true);
+      for (const capability of ["details_submitted", "payouts_enabled", "transfers_active"]) {
+        await db.query(`update provider_payment_accounts set ${capability}=false where provider_id=$1`, [provider]);
+        assert.equal(await readReady(), false);
+        assert.equal(await readReady(provider, "authenticated", customer), false);
+        await assert.rejects(request(db, service), paymentNotReady);
+        await db.query(`update provider_payment_accounts set ${capability}=true where provider_id=$1`, [provider]);
+      }
+    });
+
+    await t.test("no payment account still leaves a visible approved profile without exposing Stripe details", async () => {
+      await db.query("delete from provider_payment_accounts where provider_id=$1", [provider]);
+      assert.equal(await readReady(), false);
+      const profile = await as(db, null, () => db.query("select get_approved_provider($1) as profile", [provider]), "anon");
+      assert.equal(profile.rows[0].profile.providerId, provider);
+      assert.doesNotMatch(JSON.stringify(profile.rows[0].profile), /stripe_account_id|acct_EnrollmentTest/);
+      await assert.rejects(request(db, service), paymentNotReady);
+      await assert.rejects(as(db, null, () => db.query("select * from provider_payment_accounts"), "anon"), /permission denied/);
+      assert.equal((await as(db, customer, () => db.query("select * from provider_payment_accounts"))).rows.length, 0);
+    });
+
+    await t.test("setup completion reopens requests and completed bookings and payments stay intact", async () => {
+      await db.query(`insert into provider_payment_accounts(provider_id,stripe_account_id,details_submitted,payouts_enabled,transfers_active)
+        values($1,$2,true,true,true)`, [provider, account]);
+      assert.equal(await readReady(), true);
+      assert.ok((await request(db, service)).rows[0].id);
+      assert.equal((await db.query("select status from booking_requests where id=$1", [completed])).rows[0].status, "completed");
+      assert.equal((await db.query("select status from booking_payments where id=$1", [paid])).rows[0].status, "paid");
+      await db.query("update profiles set provider_status='suspended' where id=$1", [provider]);
+      assert.equal(await readReady(), false);
+      assert.equal(await readReady(randomUUID()), false);
+      await assert.rejects(request(db, service), /not currently available for booking/);
     });
   } finally { await db.close(); }
 });

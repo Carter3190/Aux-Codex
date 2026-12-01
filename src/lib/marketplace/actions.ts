@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { notifyBookingParticipants, notifyBookingCompletion } from "@/lib/email/notifications";
 import { CURRENT_TERMS_VERSION } from "@/lib/legal/agreements";
+import { getProviderPaymentSetup } from "@/lib/payments/data";
 import { createClient } from "@/lib/supabase/server";
 import { requireMarketplaceActionRole } from "./data";
 import type { MarketplaceActionState } from "./types";
@@ -92,6 +93,7 @@ function databaseMessage(message?: string) {
     "already accepted another booking",
     "the scheduled start has passed",
     "finish setting up stripe payments",
+    "this provider is finishing payment setup",
     "booking cannot be cancelled",
     "only customers and providers",
     "conversation not found",
@@ -194,7 +196,28 @@ export async function respondToBooking(
   }
 
   try {
-    const { supabase } = await requireMarketplaceActionRole("provider");
+    const { supabase, userId } = await requireMarketplaceActionRole("provider");
+    if (parsed.data.decision === "accepted") {
+      const { data: booking, error: bookingError } = await supabase
+        .from("booking_requests")
+        .select("status")
+        .eq("id", parsed.data.bookingId)
+        .eq("provider_id", userId)
+        .maybeSingle();
+      if (bookingError) return failure(databaseMessage(bookingError.message));
+      if (!booking) return failure("Booking request not found.");
+      if (booking.status !== "pending") return failure("Only pending requests can be accepted or declined.");
+
+      const setup = await getProviderPaymentSetup(userId, { timeout: 4000, maxNetworkRetries: 0 });
+      if (!setup.statusFresh) {
+        return failure("We couldn’t verify your payment setup. Please try again or check Payments.");
+      }
+      if (!setup.ready) {
+        revalidatePath("/dashboard/provider", "layout");
+        return failure("Finish setting up Stripe payments before accepting new bookings.");
+      }
+    }
+
     const { error } = await supabase.rpc("respond_to_booking", {
       requested_booking_id: parsed.data.bookingId,
       response_decision: parsed.data.decision,

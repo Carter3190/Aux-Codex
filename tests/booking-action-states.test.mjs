@@ -83,6 +83,69 @@ test("unavailable acceptance explains the restriction while preserving decline",
   assert.doesNotMatch(buttonTag(available, "Accept request"), /disabled/);
 });
 
+test("acceptance verifies Stripe for the provider's pending request and decline remains independent", async (t) => {
+  async function respond({ decision = "accepted", status = "pending", setup = { ready: true, statusFresh: true } } = {}) {
+    const calls = [];
+    const lookup = {
+      select: () => lookup,
+      eq(column, value) { calls.push([column, value]); return lookup; },
+      async maybeSingle() { return { data: status === null ? null : { status }, error: null }; },
+    };
+    const supabase = {
+      from(table) { assert.equal(table, "booking_requests"); return lookup; },
+      async rpc(name) { calls.push(name); return { error: null }; },
+    };
+    const { respondToBooking } = load("../src/lib/marketplace/actions.ts", {
+      "next/cache": { revalidatePath: () => {} },
+      zod: { z },
+      "@/lib/email/notifications": { notifyBookingParticipants: async () => calls.push("notify") },
+      "@/lib/legal/agreements": {},
+      "@/lib/payments/data": {
+        getProviderPaymentSetup: async (id, options) => { calls.push(["stripe", id, options]); return setup; },
+      },
+      "@/lib/supabase/server": {},
+      "./data": {
+        requireMarketplaceActionRole: async (role) => {
+          assert.equal(role, "provider");
+          return { supabase, userId: base.providerId };
+        },
+      },
+      "./completion-photos": {},
+    });
+    const form = new FormData();
+    form.set("bookingId", base.id);
+    form.set("decision", decision);
+    form.set("notes", "");
+    return { result: await respondToBooking({}, form), calls };
+  }
+
+  const lookup = [["id", base.id], ["provider_id", base.providerId]];
+  const stripe = ["stripe", base.providerId, { timeout: 4000, maxNetworkRetries: 0 }];
+  await t.test("ready Stripe status permits acceptance", async () => {
+    const { result, calls } = await respond();
+    assert.equal(result.status, "success");
+    assert.deepEqual(calls, [...lookup, stripe, "respond_to_booking", "notify"]);
+  });
+  await t.test("stale or incomplete Stripe status cannot accept or notify a customer", async () => {
+    for (const setup of [{ ready: true, statusFresh: false }, { ready: false, statusFresh: true }]) {
+      const { result, calls } = await respond({ setup });
+      assert.equal(result.status, "error");
+      assert.match(result.message, /payment setup|Stripe payments/);
+      assert.deepEqual(calls, [...lookup, stripe]);
+    }
+  });
+  await t.test("missing or closed requests skip Stripe and decline still works", async () => {
+    for (const status of [null, "accepted"]) {
+      const rejected = await respond({ status });
+      assert.equal(rejected.result.status, "error");
+      assert.deepEqual(rejected.calls, lookup);
+    }
+    const declined = await respond({ decision: "declined", setup: { ready: false, statusFresh: false } });
+    assert.equal(declined.result.status, "success");
+    assert.deepEqual(declined.calls, ["respond_to_booking", "notify"]);
+  });
+});
+
 test("price actions fail closed but historical work can still be completed", () => {
   for (const providerActions of [undefined, { ...base.providerActions, canSetPrice: false, priceUnavailableReason: "approval_required" }]) {
     const html = card({ providerActions });

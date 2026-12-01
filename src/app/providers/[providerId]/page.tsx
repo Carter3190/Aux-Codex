@@ -82,6 +82,15 @@ export default async function ProviderProfilePage({
   const serviceChecks = new Map(provider.serviceChecks.map((check) => [check.serviceId, check]));
   const requestReturn = encodeURIComponent(providerBookingReturnPath(provider.providerId)!);
   const hasHours = provider.availability.length > 0;
+  const paymentSetupNeeded = hasHours && provider.bookableServices.length > 0 && provider.paymentReady === false;
+  let bookingUnavailableMessage = "Booking availability is temporarily unavailable. Please check back soon.";
+  if (!hasHours) {
+    bookingUnavailableMessage = "Check back when this provider adds hours for new bookings.";
+  } else if (provider.bookableServices.length === 0) {
+    bookingUnavailableMessage = "Check back for booking availability after Auxillium reviews the service.";
+  } else if (paymentSetupNeeded) {
+    bookingUnavailableMessage = "This provider is finishing payment setup. Check back to request a booking.";
+  }
 
   return (
     <main className={styles.page}>
@@ -256,13 +265,13 @@ export default async function ProviderProfilePage({
                 <div className={styles.accountNotice}>
                   {provider.bookingEligible
                     ? "This is your public profile. Customers can request your available services here."
-                    : "This is your public profile. New booking requests are currently unavailable."}
+                    : paymentSetupNeeded
+                      ? <>Finish <Link href="/dashboard/provider/payments">payment setup</Link> to open booking requests.</>
+                      : "This is your public profile. New booking requests are currently unavailable."}
                 </div>
               ) : !provider.bookingEligible ? (
                 <div className={styles.bookingUnavailable}>
-                  {hasHours
-                    ? "Check back for booking availability after Auxillium reviews the service."
-                    : "Check back when this provider adds hours for new bookings."}
+                  {bookingUnavailableMessage}
                 </div>
               ) : profile && hasCustomerAccess(profile) ? (
                 <BookingRequestForm

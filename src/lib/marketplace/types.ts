@@ -66,6 +66,7 @@ export type MarketplaceProvider = {
   serviceChecks: PublicServiceCredentialCheck[];
   availability: PublicAvailability[];
   photos: PublicPhoto[];
+  paymentReady: boolean | null;
   bookingEligible: boolean;
   averageRating: number | null;
   reviewCount: number;
