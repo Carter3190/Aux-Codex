@@ -357,6 +357,7 @@ export async function getApprovedProvider(
   );
   const services = provider.services ?? [];
   const bookableServices = services.filter((service) => eligibleServiceIds.has(service.id));
+  const availability = (provider.availability ?? []).filter((day) => day.startTime < day.endTime);
   const summary = summaries.get(providerId);
   return {
     providerId: provider.providerId,
@@ -369,7 +370,7 @@ export async function getApprovedProvider(
     services,
     bookableServices,
     serviceChecks,
-    availability: provider.availability ?? [],
+    availability,
     photos: (provider.photos ?? []).map(
       (photo): PublicPhoto => ({
         id: photo.id,
@@ -377,7 +378,7 @@ export async function getApprovedProvider(
         caption: photo.caption,
       }),
     ),
-    bookingEligible: bookableServices.length > 0,
+    bookingEligible: bookableServices.length > 0 && availability.length > 0,
     averageRating: summary?.averageRating ?? null,
     reviewCount: summary?.reviewCount ?? 0,
     reviews,
@@ -491,10 +492,8 @@ export async function getCustomerBookings(): Promise<{
     throw new Error("Unable to load your booking requests.");
   }
 
-  return {
-    customer,
-    bookings: await attachBookingDetails(supabase, data as BookingRow[]),
-  };
+  const bookings = await attachBookingDetails(supabase, data as BookingRow[]);
+  return { customer, bookings: await attachVisitStatus(supabase, bookings) };
 }
 
 export async function getProviderBookings(): Promise<BookingRequest[]> {
@@ -518,16 +517,59 @@ export async function getProviderBookings(): Promise<BookingRequest[]> {
     attachBookingDetails(supabase, rows),
     getProviderBookingActions(supabase, rows.map((row) => row.id)),
   ]);
-  return bookings.map((booking) => ({
+  return (await attachVisitStatus(supabase, bookings)).map((booking) => ({
     ...booking,
     providerActions: actions.get(booking.id) ?? { ...unavailableProviderBookingActions },
   }));
 }
 
+const bookingVisitRows = z.array(z.object({
+  booking_id: z.uuid(),
+  scheduled_start: z.iso.datetime({ offset: true }),
+  start_reached: z.boolean(),
+  checkout_ready: z.boolean(),
+})).max(500);
+
+async function attachVisitStatus(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  bookings: BookingRequest[],
+) {
+  const open = bookings.filter(({ status }) => status === "pending" || status === "accepted" || status === "completed");
+  const states = new Map<string, z.infer<typeof bookingVisitRows>[number]>();
+  const chunks: BookingRequest[][] = [];
+  for (let index = 0; index < open.length; index += 500) {
+    chunks.push(open.slice(index, index + 500));
+  }
+  await Promise.all(chunks.map(async (chunk) => {
+    const ids = chunk.map(({ id }) => id);
+    try {
+      const result = await supabase.rpc("get_booking_visit_status", { requested_booking_ids: ids });
+      if (result.error) return;
+      const parsed = bookingVisitRows.safeParse(result.data);
+      if (!parsed.success) return;
+      const requested = new Set(ids);
+      for (const row of parsed.data) {
+        if (requested.has(row.booking_id)) states.set(row.booking_id, row);
+      }
+    } catch {
+      // Keep the booking readable and make checkout and completion retryable.
+    }
+  }));
+  return bookings.map((booking) => {
+    const status = states.get(booking.id);
+    return {
+      ...booking,
+      scheduledStart: status?.scheduled_start ?? null,
+      scheduledStartReached: status?.start_reached ?? false,
+      checkoutReady: status?.checkout_ready ?? null,
+    };
+  });
+}
+
 const providerBookingActionRows = z.array(z.object({
   booking_id: z.uuid(),
   can_accept: z.boolean(),
-  accept_unavailable_reason: z.enum(["approval_required", "service_review_required", "slot_unavailable", "request_closed"]).nullable(),
+  accept_unavailable_reason: z.enum(["approval_required", "service_review_required", "slot_unavailable", "start_passed", "payments_required", "request_closed"]).nullable(),
   can_set_price: z.boolean(),
   price_unavailable_reason: z.enum(["approval_required", "price_unavailable", "checkout_started"]).nullable(),
 })).max(500);
@@ -600,36 +642,38 @@ export async function getConversationInbox(): Promise<{
     return { profile, conversations: [] };
   }
 
-  const messagesResult = await supabase
-    .from("booking_messages")
-    .select("id, booking_id, sender_id, body, created_at")
-    .in(
-      "booking_id",
-      bookings.map((booking) => booking.id),
-    )
-    .order("created_at", { ascending: false })
-    .limit(500);
-
-  if (messagesResult.error) {
-    if (marketplaceMigrationMissing(messagesResult.error.code)) {
-      redirect("/setup?reason=booking-messages");
+  type MessagePreview = { booking_id: string; last_message: MessageRow | null; payment_status: PaymentStatus | null };
+  const previewBatchSize = 200;
+  const bookingIds = bookings.map((booking) => booking.id);
+  const requests = [];
+  for (let offset = 0; offset < bookingIds.length; offset += previewBatchSize) {
+    requests.push(supabase.rpc("get_booking_message_previews", {
+      requested_booking_ids: bookingIds.slice(offset, offset + previewBatchSize),
+    }));
+  }
+  const results = await Promise.all(requests);
+  const previews = new Map<string, MessagePreview>();
+  for (const result of results) {
+    if (result.error) {
+      if (marketplaceMigrationMissing(result.error.code)) redirect("/setup?reason=booking-messages");
+      throw new Error("Unable to load your conversations.");
     }
-    throw new Error("Unable to load your conversations.");
+    for (const preview of (result.data ?? []) as MessagePreview[]) previews.set(preview.booking_id, preview);
   }
 
-  const lastMessageByBooking = new Map<string, BookingMessage>();
-  (messagesResult.data as MessageRow[]).forEach((row) => {
-    if (!lastMessageByBooking.has(row.booking_id)) {
-      lastMessageByBooking.set(row.booking_id, mapMessage(row));
-    }
+  const conversations = bookings.map((booking): ConversationSummary => {
+    const preview = previews.get(booking.id);
+    return {
+      booking,
+      counterpartName: booking.customerId === profile.id ? booking.providerName : booking.customerName,
+      lastMessage: preview?.last_message ? mapMessage(preview.last_message) : null,
+      canSend: preview !== undefined && bookingConversationWritable({
+        status: booking.status,
+        completedAt: booking.completedAt,
+        payment: preview.payment_status ? { status: preview.payment_status } : null,
+      }),
+    };
   });
-
-  const conversations = bookings.map((booking): ConversationSummary => ({
-    booking,
-    counterpartName:
-      booking.customerId === profile.id ? booking.providerName : booking.customerName,
-    lastMessage: lastMessageByBooking.get(booking.id) ?? null,
-  }));
 
   conversations.sort((a, b) => {
     const aDate = a.lastMessage?.createdAt ?? a.booking.createdAt;
@@ -642,6 +686,7 @@ export async function getConversationInbox(): Promise<{
 
 export async function getBookingConversation(
   bookingId: string,
+  beforeMessageId?: string,
 ): Promise<BookingConversation | null> {
   const profile = await getCurrentProfile();
   if (profile.role === "admin") {
@@ -671,12 +716,12 @@ export async function getBookingConversation(
   // A bare mapBooking(row) would default payment to null and keep paid threads open.
   const [booking] = await attachBookingDetails(supabase, [row]);
 
-  const messagesResult = await supabase
-    .from("booking_messages")
-    .select("id, booking_id, sender_id, body, created_at")
-    .eq("booking_id", booking.id)
-    .order("created_at")
-    .limit(500);
+  const pageSize = 50;
+  const messagesResult = await supabase.rpc("get_booking_message_page", {
+    requested_booking_id: booking.id,
+    before_message_id: beforeMessageId ?? null,
+    page_size: pageSize + 1,
+  });
 
   if (messagesResult.error) {
     if (marketplaceMigrationMissing(messagesResult.error.code)) {
@@ -685,10 +730,13 @@ export async function getBookingConversation(
     throw new Error("Unable to load this conversation.");
   }
 
+  const messageRows = (messagesResult.data ?? []) as MessageRow[];
+  const messages = messageRows.slice(0, pageSize).reverse().map(mapMessage);
   return {
     profile: isCustomer ? { ...profile, role: "customer", primaryRole: profile.primaryRole ?? profile.role } : profile,
     booking,
-    messages: (messagesResult.data as MessageRow[]).map(mapMessage),
+    messages,
+    olderBeforeMessageId: messageRows.length > pageSize ? messages[0].id : null,
     perspective: isCustomer ? "customer" : "provider",
     counterpartName: isCustomer ? booking.providerName : booking.customerName,
     canSend: bookingConversationWritable(booking),

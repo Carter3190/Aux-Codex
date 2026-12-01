@@ -45,7 +45,9 @@ export default async function AdminCasesPage({
 }) {
   const query = await searchParams;
   const selectedCaseId = query.case;
-  const view = !selectedCaseId && (query.view === "history" || query.view === "disputes") ? query.view : "open";
+  const listView = query.view === "history" || query.view === "disputes" ? query.view : "open";
+  const view = selectedCaseId ? "open" : listView;
+  const backPath = listView === "open" ? "/dashboard/admin/cases" : `/dashboard/admin/cases?view=${listView}`;
   const { admin, cases, disputes } = await getAdminResolutionWorkspace();
   const selectedCase = selectedCaseId ? cases.find((item) => item.id === selectedCaseId) : undefined;
   const completion = selectedCase?.bookingStatus === "completed" ? await getBookingCompletionPhotos(selectedCase.bookingId) : null;
@@ -62,7 +64,7 @@ export default async function AdminCasesPage({
       title={selectedCaseId ? "Service issue review" : "Resolution center"}
       description="Review the booking, both parties’ statements, and the payment record together."
     >
-      {selectedCaseId && <Link className={navigation.backAction} href="/dashboard/admin/cases">← Resolution center</Link>}
+      {selectedCaseId && <Link className={navigation.backAction} href={backPath}>← Resolution center</Link>}
       {!selectedCaseId && <>
       <div className="grid gap-4 sm:grid-cols-3">
         <div className="rounded-2xl border border-border bg-white p-5">
@@ -225,7 +227,7 @@ export default async function AdminCasesPage({
                 <span className={styles.badge}>{labelFromSnakeCase(item.status)}</span>
                 <p>Opened {formatDate(item.createdAt)} · Requested {formatMoney(item.requestedRefundCents)}</p>
               </div>
-              <Link className={styles.button} href={`/dashboard/admin/cases?case=${encodeURIComponent(item.id)}`}>{activeStatuses.has(item.status) ? "Review case" : "View case"}</Link>
+              <Link className={styles.button} href={`/dashboard/admin/cases?case=${encodeURIComponent(item.id)}${view === "history" ? "&view=history" : ""}`}>{activeStatuses.has(item.status) ? "Review case" : "View case"}</Link>
             </article>)}
           </section>
         )}

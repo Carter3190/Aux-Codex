@@ -12,9 +12,35 @@ import photos from "./completion-photos.module.css";
 
 type SelectedPhoto = { key: string; file: File; preview: string };
 
-export function BookingCompletionForm({ bookingId, providerId, paymentReceived = false }: {
-  bookingId: string; providerId: string; paymentReceived?: boolean;
+export function BookingCompletionForm({
+  bookingId, providerId, paymentReceived = false, checkoutReady, scheduledStart,
+  scheduledLabel, startedAtRender, blockedReason,
+}: {
+  bookingId: string;
+  providerId: string;
+  paymentReceived?: boolean;
+  checkoutReady?: boolean | null;
+  scheduledStart: string | null;
+  scheduledLabel: string;
+  startedAtRender: boolean;
+  blockedReason: string | null;
 }) {
+  const [unlockedStart, setUnlockedStart] = useState<string | null>(null);
+  const [workFinished, setWorkFinished] = useState(false);
+  const visitStarted = startedAtRender || (scheduledStart !== null && unlockedStart === scheduledStart);
+  useEffect(() => {
+    if (!scheduledStart || visitStarted || blockedReason) return;
+    const unlockAt = Date.parse(scheduledStart);
+    let timer: ReturnType<typeof setTimeout>;
+    function checkStart() {
+      const delay = unlockAt - Date.now();
+      if (delay <= 0) setUnlockedStart(scheduledStart);
+      else timer = setTimeout(checkStart, Math.min(delay, 86_400_000));
+    }
+    // The booking may already be open when its scheduled start arrives.
+    timer = setTimeout(checkStart, Math.max(0, Math.min(unlockAt - Date.now(), 86_400_000)));
+    return () => clearTimeout(timer);
+  }, [scheduledStart, visitStarted, blockedReason]);
   const [selected, setSelected] = useState<SelectedPhoto[]>([]);
   const selectedRef = useRef<SelectedPhoto[]>([]);
   const [photoError, setPhotoError] = useState<string | null>(null);
@@ -31,6 +57,9 @@ export function BookingCompletionForm({ bookingId, providerId, paymentReceived =
 
   const [state, action, pending] = useActionState(
     async (previous: typeof initialMarketplaceActionState, formData: FormData) => {
+      if (formData.get("workFinished") !== "confirmed") {
+        return { status: "error" as const, message: "Confirm that you finished the agreed work." };
+      }
       const uploaded: string[] = [];
       let supabase: ReturnType<typeof createClient> | null = null;
       const removeUploads = async () => {
@@ -59,6 +88,7 @@ export function BookingCompletionForm({ bookingId, providerId, paymentReceived =
         if (result.status === "success") {
           selectedRef.current.forEach((photo) => URL.revokeObjectURL(photo.preview));
           updateSelected([]);
+          setWorkFinished(false);
         }
         return result;
       } catch (error) {
@@ -91,13 +121,24 @@ export function BookingCompletionForm({ bookingId, providerId, paymentReceived =
     setPhotoError(null);
   }
 
+  if (blockedReason || !visitStarted) {
+    return <div className={styles.form}>
+      <p className={styles.hint}>{blockedReason ?? (scheduledStart
+        ? `Available at the scheduled start of your visit: ${scheduledLabel}.`
+        : "The scheduled start could not be checked. Refresh this page to try again.")}</p>
+      <div className={styles.actions}><button type="button" disabled className={styles.primary}>Mark complete</button></div>
+    </div>;
+  }
+
   return (
     <form action={action} className={styles.form}>
       <input type="hidden" name="bookingId" value={bookingId} />
       <div>
         <p className="font-semibold text-brand-dark">Mark the service complete once the work is finished.</p>
         <p className="mt-1 text-sm leading-6 text-muted">
-          {paymentReceived ? "Payment is already confirmed for this visit." : "The agreed price becomes due. The customer pays from their booking; marking complete does not charge them automatically."}
+          {paymentReceived ? "Payment is already confirmed for this visit." : checkoutReady
+            ? "The customer can review the work and pay the agreed price from their booking."
+            : "The customer can review the work and will see the current payment status in their booking."}
         </p>
       </div>
       <section className={photos.picker} aria-label="Optional completion photos">
@@ -114,10 +155,15 @@ export function BookingCompletionForm({ bookingId, providerId, paymentReceived =
         <p role="status" className={styles.hint}>{selected.length ? `${selected.length} of ${MAX_COMPLETION_PHOTOS} photos selected.` : "No photos selected."}</p>
         {photoError && <ActionFeedback state={{ status: "error", message: photoError }} />}
       </section>
+      <label className={styles.confirmCompletion}>
+        <input type="checkbox" name="workFinished" value="confirmed" required
+          checked={workFinished} onChange={(event) => setWorkFinished(event.target.checked)} disabled={pending} />
+        I’ve finished the agreed work.
+      </label>
       <ActionFeedback state={state} />
       <div className={styles.actions}><button
         type="submit"
-        disabled={pending}
+        disabled={pending || !workFinished}
         className={styles.primary}
       >
         {pending ? "Saving completion…" : "Mark complete"}

@@ -4,6 +4,7 @@ import { test } from "node:test";
 import ts from "typescript";
 import { z } from "zod";
 import { safeDashboardReturnPath } from "../src/lib/auth/return-path.ts";
+import { passwordSchema } from "../src/lib/auth/password-policy.ts";
 import { hasCustomerAccess } from "../src/lib/auth/access.ts";
 
 const bookingPath = "/dashboard/customer/bookings/22222222-2222-4222-8222-222222222222?tab=overview";
@@ -26,18 +27,34 @@ test("sign-in return paths reject open redirects, control characters and auth lo
   }
 });
 
-function signInAction() {
+function signInAction(signInError = null) {
   const signIns = [], invalidations = [];
   const actions = load("../src/lib/auth/actions.ts", {
     "next/cache": { revalidatePath: (...args) => invalidations.push(args) },
     "next/navigation": { redirect: (path) => { throw new Redirect(path); } },
     zod: { z },
     "@/lib/supabase/config": { isSupabaseConfigured: () => true },
-    "@/lib/supabase/server": { createClient: async () => ({ auth: { signInWithPassword: async (input) => { signIns.push(input); return { error: null }; } } }) },
+    "@/lib/supabase/server": { createClient: async () => ({ auth: { signInWithPassword: async (input) => { signIns.push(input); return { error: signInError }; } } }) },
     "@/lib/legal/agreements": {}, "./return-path": { safeDashboardReturnPath },
+    "./password-policy": { passwordSchema },
   });
   return { signIn: actions.signIn, signIns, invalidations };
 }
+
+test("sign-in offers confirmation resend only after an explicit unconfirmed response", async () => {
+  const form = new FormData();
+  form.set("email", "MEMBER@example.test");
+  form.set("password", "not-a-real-password");
+  const unconfirmed = signInAction({ code: "email_not_confirmed", message: "Unconfirmed" });
+  assert.deepEqual(await unconfirmed.signIn({}, form), {
+    message: "Confirm your email address before signing in.",
+    confirmationEmail: "member@example.test",
+  });
+  assert.deepEqual(unconfirmed.invalidations, []);
+
+  const invalid = signInAction({ code: "invalid_credentials", message: "Invalid login credentials" });
+  assert.deepEqual(await invalid.signIn({}, form), { message: "The email or password is incorrect." });
+});
 
 test("successful sign-in returns to the completed booking; ordinary sign-in keeps its dashboard destination", async () => {
   for (const [next, expected] of [[bookingPath, bookingPath], [undefined, "/dashboard"], ["//outside.test", "/dashboard"]]) {

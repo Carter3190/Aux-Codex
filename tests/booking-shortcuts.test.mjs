@@ -51,6 +51,8 @@ test("the customer dashboard's review shortcut goes directly to Review", () => {
   const { CustomerOverview } = load("../src/components/dashboard/customer-overview.tsx");
   const html = renderToStaticMarkup(React.createElement(CustomerOverview, { profile, bookings: [booking] }));
   assert.equal(hrefFor(html, "Leave a review"), "/dashboard/customer/bookings/booking?tab=review");
+  assert.equal(hrefFor(html, "All bookings"), "/dashboard/customer/bookings");
+  assert.equal(hrefFor(html, "View history"), "/dashboard/customer/bookings?filter=history");
 });
 
 test("paid payment-history rows open Payment even when no payment is due", async () => {

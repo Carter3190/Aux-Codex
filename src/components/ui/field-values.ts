@@ -23,8 +23,9 @@ export function dateFromDisplay(value: string): string {
   return validDate(iso) ? iso : "";
 }
 
-export function dateAllowed(value: string, min?: string, max?: string): boolean {
-  return validDate(value) && (!min || value >= min) && (!max || value <= max);
+export function dateAllowed(value: string, min?: string, max?: string, weekdays?: readonly number[]): boolean {
+  return validDate(value) && (!min || value >= min) && (!max || value <= max) &&
+    (!weekdays || weekdays.includes(new Date(`${value}T12:00:00Z`).getUTCDay()));
 }
 
 export function timeToDisplay(value: string): string {

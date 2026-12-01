@@ -90,6 +90,8 @@ function databaseMessage(message?: string) {
     "this service is not currently available for booking",
     "only pending requests",
     "already accepted another booking",
+    "the scheduled start has passed",
+    "finish setting up stripe payments",
     "booking cannot be cancelled",
     "only customers and providers",
     "conversation not found",
@@ -265,6 +267,10 @@ export async function completeBooking(
 ): Promise<MarketplaceActionState> {
   const bookingId = bookingIdSchema.safeParse(formData.get("bookingId"));
   if (!bookingId.success) return failure("Invalid booking request.");
+
+  if (formData.get("workFinished") !== "confirmed") {
+    return failure("Confirm that you finished the agreed work.");
+  }
 
   try {
     const { supabase } = await requireMarketplaceActionRole("provider");

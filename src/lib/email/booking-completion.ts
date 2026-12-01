@@ -8,6 +8,7 @@ export type BookingCompletionEmailInput = {
   requestedStartTime?: string;
   agreedPriceCents: number | null;
   paymentStatus: string | null;
+  checkoutReady?: boolean;
   paymentAmountCents?: number | null;
   refundedAmountCents?: number | null;
 };
@@ -60,7 +61,7 @@ export function createBookingCompletionEmail(
     { label: "Service", value: input.serviceName },
   ];
   const due = money(input.agreedPriceCents);
-  let instructions = "Review the completed work, view any completion photos, and check the payment details in your booking.";
+  let instructions = "Review the completed work, view any completion photos, or report an issue from your booking.";
   let paymentNote = "Review your booking for the latest payment status.";
 
   if (input.paymentStatus === "paid" || input.paymentStatus === "partially_refunded") {
@@ -78,9 +79,13 @@ export function createBookingCompletionEmail(
     details.push({ label: "Payment status", value: input.paymentStatus === "processing" ? "Processing" : "Checkout in progress" });
     paymentNote = "A payment attempt is in progress. Check its status in your booking before trying again.";
   } else if (due && (input.paymentStatus === null || ["failed", "expired"].includes(input.paymentStatus))) {
-    details.push({ label: "Payment due", value: due });
-    instructions = "Review the completed work, view any completion photos, and pay securely from your booking.";
-    paymentNote = "Marking the service complete does not charge you automatically.";
+    details.push({ label: input.checkoutReady === false ? "Agreed price" : "Payment due", value: due });
+    if (input.checkoutReady === false) {
+      paymentNote = "Checkout is currently unavailable. Open your booking for the latest payment status.";
+    } else {
+      instructions = "Review the completed work, view any completion photos, and pay securely from your booking. Use Help if you need to report an issue.";
+      paymentNote = "Marking the service complete does not charge you automatically.";
+    }
   }
 
   return {

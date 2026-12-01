@@ -42,14 +42,17 @@ const allowed = (bookingId) => ({ booking_id: bookingId, can_accept: true, accep
 test("booking capability reads are bounded, scoped to returned own bookings and mapped to each record", async () => {
   const rows = Array.from({ length: 501 }, (_, index) => row(index + 1));
   const layer = dataLayer(rows, (name, args) => {
-    assert.equal(name, "get_provider_booking_action_capabilities");
+    assert.ok(["get_provider_booking_action_capabilities", "get_booking_visit_status"].includes(name));
     assert.ok(args.requested_booking_ids.length <= 500);
     assert.deepEqual(Object.keys(args), ["requested_booking_ids"]);
-    return { data: args.requested_booking_ids.map(allowed), error: null };
+    return { data: args.requested_booking_ids.map(name === "get_provider_booking_action_capabilities" ? allowed : (bookingId) => ({
+      booking_id: bookingId, scheduled_start: "2026-12-01T15:00:00+00:00", start_reached: false, checkout_ready: true,
+    })), error: null };
   });
   const bookings = await layer.getProviderBookings();
   assert.equal(bookings.length, 501);
   assert.ok(bookings.every((booking) => booking.providerActions.canAccept && !booking.providerActions.canSetPrice));
+  assert.ok(bookings.every((booking) => booking.checkoutReady && booking.scheduledStart === "2026-12-01T15:00:00+00:00"));
   assert.deepEqual(layer.calls.filter(([name]) => name === "get_provider_booking_action_capabilities").map(([, args]) => args.requested_booking_ids.length), [500, 1]);
   assert.ok(layer.calls.some(([table, method, column, value]) => table === "booking_requests" && method === "eq" && column === "provider_id" && value === id(9001)));
 });

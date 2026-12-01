@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 
 const migrations = new URL("../supabase/migrations/", import.meta.url);
-const capabilityMigration = "20261127010000_booking_action_capabilities.sql";
+const capabilityMigration = "20261130000000_booking_lifecycle_readiness.sql";
 const customer = "60000000-0000-4000-8000-000000000001";
 const provider = "60000000-0000-4000-8000-000000000002";
 const otherProvider = "60000000-0000-4000-8000-000000000003";
@@ -42,6 +42,8 @@ async function database() {
   const service = randomUUID();
   await db.query("insert into provider_services(id,provider_id,name,pricing_type,price_cents) values($1,$2,'Test service','fixed',12500)", [service, provider]);
   await approve(db, service);
+  await db.query(`insert into provider_payment_accounts(provider_id,stripe_account_id,details_submitted,payouts_enabled,transfers_active)
+    values($1,'acct_Test',true,true,true)`, [provider]);
   return { db, service };
 }
 async function approve(db, service, insuranceId) {
@@ -88,7 +90,7 @@ test("provider booking display capabilities match guarded mutations without wide
     });
     await t.test("lost approval blocks acceptance and pricing while decline and historical completion remain available", async () => {
       const request = await booking(db, service, { time: "11:00" });
-      const historical = await booking(db, service, { status: "accepted", day: 0, time: "12:00" });
+      const historical = await booking(db, service, { status: "accepted", day: -1, time: "12:00" });
       for (const status of ["pending", "rejected", "suspended"]) {
         await db.query("update profiles set provider_status=$1 where id=$2", [status, provider]);
         const projected = await actions(db, [request, historical]);
@@ -132,6 +134,74 @@ test("provider booking display capabilities match guarded mutations without wide
       await respond(db, request, "declined");
       await db.query("update provider_services set is_active=true where id=$1", [service]);
       await approve(db, service);
+    });
+    await t.test("elapsed requests cannot be accepted, but can still be declined", async () => {
+      const request = await booking(db, service, { time: "15:00", day: -1 });
+      assert.equal((await actions(db, [request]))[0].accept_unavailable_reason, "start_passed");
+      await assert.rejects(respond(db, request, "accepted"), /scheduled start has passed/);
+      await respond(db, request, "declined");
+      const result = await db.query("select status from booking_requests where id=$1", [request]);
+      assert.equal(result.rows[0].status, "declined");
+    });
+    await t.test("incomplete Stripe setup disables new acceptance, and retains accepted work and private account fields", async () => {
+      const request = await booking(db, service, { time: "15:00", day: 2 });
+      const historical = await booking(db, service, { status: "accepted", time: "16:00", day: -1 });
+      const visitStatus = (who, role) => as(db, who, () => db.query(
+        "select * from get_booking_visit_status(array[$1::uuid,$2::uuid])", [request, historical],
+      ), role);
+      await db.query("update provider_payment_accounts set payouts_enabled=false where provider_id=$1", [provider]);
+      try {
+        assert.equal((await actions(db, [request]))[0].accept_unavailable_reason, "payments_required");
+        await assert.rejects(respond(db, request, "accepted"), /Finish setting up Stripe/);
+        assert.deepEqual((await visitStatus(otherCustomer)).rows, []);
+        await assert.rejects(visitStatus(null, "anon"), /permission denied/);
+        const [status] = (await visitStatus(customer)).rows;
+        assert.deepEqual(Object.keys(status).sort(), ["booking_id", "checkout_ready", "scheduled_start", "start_reached"]);
+        assert.equal(status.checkout_ready, false);
+        assert.deepEqual((await visitStatus(customer)).rows, (await visitStatus(provider)).rows);
+        await as(db, provider, () => db.query("select complete_booking_with_photos($1)", [historical]));
+        assert.equal((await db.query("select status from booking_requests where id=$1", [historical])).rows[0].status, "completed");
+        await assert.rejects(as(db, customer, () => db.query("select prepare_booking_payment($1)", [historical])), /finish Stripe payout setup/);
+      } finally {
+        await db.query("update provider_payment_accounts set payouts_enabled=true where provider_id=$1", [provider]);
+      }
+      assert.equal((await actions(db, [request]))[0].can_accept, true);
+      await respond(db, request, "accepted");
+    });
+    await t.test("the Eastern start time, including the exact boundary, gates both completion paths", async () => {
+      await db.exec("set time zone 'America/Los_Angeles'");
+      const start = (await db.query(`select
+        private.booking_scheduled_start(date '2027-01-03', time '10:00') as winter,
+        private.booking_scheduled_start(date '2027-07-03', time '10:00') as summer`)).rows[0];
+      assert.equal(start.winter.toISOString(), "2027-01-03T15:00:00.000Z");
+      assert.equal(start.summer.toISOString(), "2027-07-03T14:00:00.000Z");
+
+      const visit = await booking(db, service, { status: "accepted", time: "17:00", day: 2 });
+      await db.exec("begin");
+      try {
+        await db.query(`update booking_requests
+          set requested_date=((now() + interval '30 seconds') at time zone 'America/Detroit')::date,
+              requested_start_time=((now() + interval '30 seconds') at time zone 'America/Detroit')::time
+          where id=$1`, [visit]);
+        await db.exec("savepoint before_completion");
+        for (const func of ["complete_booking", "complete_booking_with_photos"]) {
+          await db.query("select set_config('request.jwt.claim.sub',$1,true)", [provider]);
+          await db.exec("set local role authenticated");
+          await assert.rejects(db.query(`select ${func}($1)`, [visit]), /scheduled to start/);
+          await db.exec("rollback to savepoint before_completion");
+        }
+        await db.query(`update booking_requests set requested_date=(now() at time zone 'America/Detroit')::date,
+          requested_start_time=(now() at time zone 'America/Detroit')::time where id=$1`, [visit]);
+        const [{ complete_booking_with_photos: completed }] = (await as(db, provider, () =>
+          db.query("select complete_booking_with_photos($1)", [visit])
+        )).rows;
+        assert.equal(completed, true);
+        assert.equal((await db.query("select status from booking_requests where id=$1", [visit])).rows[0].status, "completed");
+        assert.equal((await db.query("select count(*)::int as count from booking_payments where booking_id=$1", [visit])).rows[0].count, 0);
+      } finally {
+        await db.exec("rollback");
+        await db.exec("reset role; reset timezone");
+      }
     });
     await t.test("accepted price editing respects every payment lock and does not alter recorded money", async () => {
       const selected = await booking(db, service, { status: "completed", time: "14:00" });

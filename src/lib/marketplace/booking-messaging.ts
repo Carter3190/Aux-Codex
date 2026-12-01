@@ -1,9 +1,13 @@
 import type { BookingRequest } from "./types";
 
+type ConversationBookingState = Pick<BookingRequest, "status" | "completedAt"> & {
+  payment: Pick<NonNullable<BookingRequest["payment"]>, "status"> | null;
+};
+
 // Mirror the server's message permission while keeping payment collection
 // conversations available for finished work that is still unpaid.
 export function bookingConversationWritable(
-  booking: Pick<BookingRequest, "status" | "completedAt" | "payment">,
+  booking: ConversationBookingState,
   now = new Date(),
 ) {
   if (booking.status === "pending" || booking.status === "accepted") return true;
@@ -14,7 +18,7 @@ export function bookingConversationWritable(
 }
 
 export function bookingConversationReadOnlyMessage(
-  booking: Pick<BookingRequest, "status" | "completedAt" | "payment">,
+  booking: ConversationBookingState,
   now = new Date(),
 ) {
   if (bookingConversationWritable(booking, now)) return null;
