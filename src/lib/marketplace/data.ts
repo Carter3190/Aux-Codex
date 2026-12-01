@@ -347,11 +347,18 @@ export async function getApprovedProvider(
 
   if (!data) return null;
   const provider = data as ProviderDetailPayload;
-  const [summaries, reviews, serviceChecks] = await Promise.all([
+  const [summaries, reviews, serviceChecks, paymentReadiness] = await Promise.all([
     getProviderReviewSummaries(supabase, [providerId]),
     getPublicProviderReviews(supabase, providerId),
     getPublicProviderServiceChecks(providerId, supabase),
+    supabase.rpc("get_public_provider_payment_readiness", {
+      requested_provider_id: providerId,
+    }),
   ]);
+  const paymentReady =
+    !paymentReadiness.error && typeof paymentReadiness.data === "boolean"
+      ? paymentReadiness.data
+      : null;
   const eligibleServiceIds = new Set(
     serviceChecks.filter((check) => check.eligible).map((check) => check.serviceId),
   );
@@ -378,7 +385,8 @@ export async function getApprovedProvider(
         caption: photo.caption,
       }),
     ),
-    bookingEligible: bookableServices.length > 0 && availability.length > 0,
+    paymentReady,
+    bookingEligible: bookableServices.length > 0 && availability.length > 0 && paymentReady === true,
     averageRating: summary?.averageRating ?? null,
     reviewCount: summary?.reviewCount ?? 0,
     reviews,

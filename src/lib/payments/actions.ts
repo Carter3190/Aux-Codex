@@ -248,7 +248,14 @@ export async function startStripeOnboarding(
 
         const { error: replaceError } = await admin
           .from("provider_payment_accounts")
-          .update({ stripe_account_id: replacementAccount.id })
+          .update({
+            stripe_account_id: replacementAccount.id,
+            details_submitted: false,
+            payouts_enabled: false,
+            transfers_active: false,
+            requirements_due_count: 0,
+            last_synced_at: null,
+          })
           .eq("provider_id", userId)
           .eq("stripe_account_id", existingStripeAccountId);
         if (replaceError) {

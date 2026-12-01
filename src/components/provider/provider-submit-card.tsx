@@ -25,6 +25,9 @@ export function ProviderSubmitCard({
     submitProviderApplication,
     initialProviderActionState,
   );
+  const canSubmit = providerStatus !== "approved"
+    && providerStatus !== "suspended"
+    && (!submittedAt || providerStatus === "rejected");
 
   return (
     <form action={action} className={styles.submit}>
@@ -50,7 +53,7 @@ export function ProviderSubmitCard({
       <div className={styles.stack}>
         <FormFeedback state={state} />
       </div>
-      {!submittedAt && providerStatus !== "approved" && providerStatus !== "suspended" && (
+      {canSubmit && (
         <label className={styles.check}>
           <input
             type="checkbox"
@@ -85,7 +88,7 @@ export function ProviderSubmitCard({
       )}
       <button
         type="submit"
-        disabled={pending || !completion.isComplete || Boolean(submittedAt) || providerStatus === "approved" || providerStatus === "suspended"}
+        disabled={pending || !completion.isComplete || !canSubmit}
         className={styles.primary}
       >
         {pending ? "Submitting…" : providerStatus === "approved" ? "Approved" : providerStatus === "suspended" ? "Submission unavailable" : providerStatus === "rejected" ? "Resubmit application" : submittedAt ? "Under review" : "Submit application"}

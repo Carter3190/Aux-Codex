@@ -1,5 +1,6 @@
 import "server-only";
 
+import type Stripe from "stripe";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseAdminConfigured } from "@/lib/supabase/admin-config";
 import { isStripeServerConfigured } from "@/lib/stripe/config";
@@ -16,12 +17,15 @@ type PaymentAccountRow = {
   requirements_due_count: number;
 };
 
+type PaymentStatusRequestOptions = Pick<Stripe.RequestOptions, "timeout" | "maxNetworkRetries">;
+
 export async function syncProviderPaymentAccount(
   providerId: string,
   stripeAccountId: string,
+  requestOptions?: PaymentStatusRequestOptions,
 ) {
   const stripe = getStripe();
-  const account = await stripe.accounts.retrieve(stripeAccountId);
+  const account = await stripe.accounts.retrieve(stripeAccountId, {}, requestOptions);
 
   const admin = createAdminClient();
   const status = stripeSetupStatus(account);
@@ -56,6 +60,7 @@ export async function syncProviderPaymentAccount(
 
 export async function getProviderPaymentSetup(
   providerId: string,
+  requestOptions?: PaymentStatusRequestOptions,
 ): Promise<ProviderPaymentSetup> {
   if (!isStripeServerConfigured() || !isSupabaseAdminConfigured()) {
     return {
@@ -120,6 +125,7 @@ export async function getProviderPaymentSetup(
     const status = await syncProviderPaymentAccount(
       providerId,
       row.stripe_account_id,
+      requestOptions,
     );
     return {
       configured: true,

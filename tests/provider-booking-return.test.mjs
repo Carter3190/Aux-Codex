@@ -167,8 +167,9 @@ test("customer signup and its existing-account link retain the trusted booking d
 test("the public provider profile and login account-creation link preserve the same request destination", async () => {
   const provider = {
     providerId, displayName: "Sample Provider", headline: "A professional introduction", bio: "An example provider biography.",
-    serviceArea: "Test area", yearsExperience: 5, travelRadiusMiles: 20, services: [], bookableServices: [],
-    serviceChecks: [], availability: [], photos: [], bookingEligible: true, averageRating: null, reviewCount: 0, reviews: [],
+    serviceArea: "Test area", yearsExperience: 5, travelRadiusMiles: 20, services: [],
+    bookableServices: [{ id: "service" }], availability: [{ weekday: 1, startTime: "09:00", endTime: "17:00" }],
+    serviceChecks: [], photos: [], paymentReady: true, bookingEligible: true, averageRating: null, reviewCount: 0, reviews: [],
   };
   const profilePage = load("../src/app/providers/[providerId]/page.tsx", {
     zod: { z },
@@ -185,6 +186,16 @@ test("the public provider profile and login account-creation link preserve the s
   assert.ok(html.includes(`href="/login?next=${encodeURIComponent(requestPath)}"`));
   assert.ok(html.includes(`href="/signup?role=customer&amp;next=${encodeURIComponent(requestPath)}"`));
   assert.ok(html.includes('id="request-booking"'));
+  provider.paymentReady = false;
+  provider.bookingEligible = false;
+  const closed = renderToStaticMarkup(await profilePage({ params: Promise.resolve({ providerId }) }));
+  assert.match(closed, /Sample Provider/);
+  assert.match(closed, /This provider is finishing payment setup/);
+  assert.doesNotMatch(closed, /Sign in to request|Create customer account/);
+  provider.paymentReady = null;
+  const temporarilyUnavailable = renderToStaticMarkup(await profilePage({ params: Promise.resolve({ providerId }) }));
+  assert.match(temporarilyUnavailable, /Booking availability is temporarily unavailable/);
+  assert.doesNotMatch(temporarilyUnavailable, /finishing payment setup|Sign in to request/);
   const loginPage = load("../src/app/(auth)/login/page.tsx", {
     "@/components/auth/login-form": { LoginForm: () => null },
     "@/lib/auth/profile": { getOptionalCurrentProfile: async () => null, getRoleDashboardPath: (role) => `/dashboard/${role}` },

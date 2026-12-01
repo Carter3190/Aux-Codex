@@ -180,6 +180,9 @@ function databaseMessage(message?: string) {
     normalized.includes("complete your") ||
     normalized.includes("add at least") ||
     normalized.includes("not submitted") ||
+    normalized === "your provider application is already approved." ||
+    normalized === "application submission is unavailable while your provider account is suspended." ||
+    normalized === "your application is already under review." ||
     normalized.includes("clear review notes") ||
     normalized.includes("no longer complete") ||
     normalized.includes("provider agreement") ||
@@ -691,7 +694,7 @@ export async function submitProviderApplication(
 
   try {
     const { supabase, userId } = await requireActionRole("provider");
-    const { error } = await supabase.rpc("submit_provider_application", {
+    const { data: submittedAt, error } = await supabase.rpc("submit_provider_application_attempt", {
       provider_legal_acknowledged: true,
       accepted_provider_agreement_version:
         LEGAL_AGREEMENTS.providerAgreement.version,
@@ -702,9 +705,9 @@ export async function submitProviderApplication(
     await notifyProviderApplication({
       providerId: userId,
       recipients: ["admin"],
-      eventKey: `provider_application_submitted_${userId}`,
+      eventKey: `provider_application_submitted_${userId}_${submittedAt}`,
       subject: "A provider application is ready for review",
-      heading: "New provider application submitted",
+      heading: "Provider application submitted",
       message:
         "Review the provider profile, credentials, services, and availability in the admin dashboard.",
     });

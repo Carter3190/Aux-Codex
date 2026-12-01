@@ -32,7 +32,7 @@ async function acceptAccount(db, who) {
   }
   await as(db, who, () => db.query("select accept_current_account_legal_agreements()"));
 }
-async function database() {
+async function database({ allMigrations = false } = {}) {
   const db = new PGlite();
   await db.exec(`
     create role anon; create role authenticated; create role service_role bypassrls;
@@ -51,7 +51,7 @@ async function database() {
     grant select,insert,update,delete on storage.objects to authenticated,service_role;
     grant select on storage.objects to anon;
   `);
-  for (const name of (await readdir(migrations)).filter((name) => name.endsWith(".sql") && name < enrollmentFile).sort()) {
+  for (const name of (await readdir(migrations)).filter((name) => name.endsWith(".sql") && (allMigrations || name < enrollmentFile)).sort()) {
     try { await db.exec(await source(name)); }
     catch (error) { throw new Error(`Migration ${name}: ${error.message}`, { cause: error }); }
   }
@@ -230,5 +230,78 @@ test("private credential corrections require issuer and fresh evidence review wi
       assert.equal((await as(db, stranger, () => db.query("select * from provider_credentials where id=$1", [legacyId]))).rows.length, 0);
       assert.equal((await as(db, stranger, () => db.query("update provider_credentials set issuer='Other board' where id=$1 returning id", [legacyId]))).rows.length, 0);
     });
+  } finally { await db.close(); }
+});
+
+test("returned provider applications accept explicit resubmissions for schedule and credential corrections", async () => {
+  const { db, service } = await database({ allMigrations: true });
+  try {
+    await acceptAccount(db, provider);
+    const documents = await currentDocuments(db);
+    const agreement = documents.find((document) => document.document_key === "provider_agreement").document_version;
+    const standards = documents.find((document) => document.document_key === "provider_standards").document_version;
+    const attempt = (acknowledged = true, acceptedAgreement = agreement) => as(db, provider, () =>
+      db.query("select submit_provider_application_attempt($1,$2,$3)::text as submitted_at", [acknowledged, acceptedAgreement, standards]));
+    const savedAttempt = async () => (await db.query(
+      "select submitted_at::text from provider_details where provider_id=$1", [provider],
+    )).rows[0].submitted_at;
+
+    await db.query(`update provider_details set headline='Professional repair work',
+      bio=repeat('We provide professional repair and maintenance work. ', 3),
+      service_area='Detroit' where provider_id=$1`, [provider]);
+    await db.query("insert into provider_photos(provider_id,storage_path) values($1,$2)", [provider, `${provider}/work.jpg`]);
+    const credentialId = randomUUID();
+    await db.query(`insert into provider_credentials(id,provider_id,credential_type,title,issuer,document_path)
+      values($1,$2,'license','Trade license','Original issuer',$3)`, [credentialId, provider, `${provider}/license.pdf`]);
+    await as(db, provider, () => db.query("select submit_provider_application(true,$1,$2)", [agreement, standards]));
+    let previousAttempt = await savedAttempt();
+    assert.ok(previousAttempt);
+
+    const corrections = [
+      ["Update your available hours.", () => db.query("update provider_availability set start_time='10:00' where provider_id=$1 and weekday=1", [provider])],
+      ["Correct your license issuer.", () => db.query("update provider_credentials set issuer='State licensing board' where id=$1", [credentialId])],
+    ];
+    for (const [notes, correct] of corrections) {
+      await as(db, admin, () => db.query("select review_provider_application($1,'rejected',$2)", [provider, notes]));
+      await as(db, provider, correct);
+      assert.equal((await profile(db)).provider_status, "rejected");
+      assert.equal(await savedAttempt(), previousAttempt);
+      assert.equal((await details(db)).reviewed_by, admin);
+
+      await assert.rejects(attempt(false), /Review and accept the current Provider Agreement/);
+      await assert.rejects(attempt(true, "stale-version"), /provider agreements changed/);
+      assert.equal((await profile(db)).provider_status, "rejected");
+
+      const result = (await attempt()).rows[0].submitted_at;
+      assert.ok(result);
+      assert.notEqual(result, previousAttempt);
+      assert.equal(await savedAttempt(), result);
+      assert.equal((await profile(db)).provider_status, "pending");
+      assert.equal((await details(db)).reviewed_at, null);
+      assert.equal((await details(db)).reviewed_by, null);
+      await assert.rejects(attempt(), /already under review/);
+      assert.equal(await savedAttempt(), result);
+      previousAttempt = result;
+    }
+
+    assert.deepEqual(
+      (await db.query("select decision,notes from provider_review_events where provider_id=$1 order by created_at", [provider])).rows,
+      corrections.map(([notes]) => ({ decision: "rejected", notes })),
+    );
+    await assert.rejects(as(db, admin, () => db.query("select review_provider_application($1,'approved','')", [provider])), /needs current credential decisions/);
+    const snapshot = (await db.query(`select service.updated_at::text service_updated_at,
+      details.updated_at::text profile_updated_at
+      from provider_services as service join provider_details as details using (provider_id)
+      where service.id=$1`, [service])).rows[0];
+    await as(db, admin, () => db.query(`select review_provider_service_credentials(
+      $1, false, false, '{}'::uuid[], '{}'::uuid[], $2, $3
+    )`, [service, snapshot.service_updated_at, snapshot.profile_updated_at]));
+    await as(db, admin, () => db.query("select review_provider_application($1,'approved','')", [provider]));
+    await assert.rejects(attempt(), /already approved/);
+    await db.query("update profiles set provider_status='suspended' where id=$1", [provider]);
+    await assert.rejects(attempt(), /account is suspended/);
+    assert.equal(await savedAttempt(), previousAttempt);
+    await assert.rejects(as(db, stranger, () => db.query("select submit_provider_application_attempt(true,$1,$2)", [agreement, standards])), /Only providers/);
+    await assert.rejects(as(db, null, () => db.query("select submit_provider_application_attempt(true,$1,$2)", [agreement, standards]), "anon"), /permission denied/);
   } finally { await db.close(); }
 });
